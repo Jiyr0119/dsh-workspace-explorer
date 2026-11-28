@@ -104,6 +104,8 @@ describe('client wiring (P2)', () => {
     expect(definition.patterns).toBeUndefined()
     expect(typeof definition.title()).toBe('string')
     expect(definition.title().length).toBeGreaterThan(0)
+    // 折叠侧栏 / 切走再回来不重挂载
+    expect((definition as { keepMounted?: boolean }).keepMounted).toBe(true)
     expect(definition.guide[0]?.id).toBe('workspace')
     expect(typeof definition.guide[0]?.order).toBe('number')
     expect(typeof definition.guide[0]?.title()).toBe('string')

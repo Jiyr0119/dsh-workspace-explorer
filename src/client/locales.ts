@@ -58,6 +58,8 @@ export const DICTS: Record<LocaleId, Record<string, string>> = {
     'star.cta': '★ 给一颗 Star',
     'drawer.tip': '文件目录', 'drawer.open': '打开文件抽屉', 'drawer.label': '工作区文件',
     'shortcut.label': "打开工作区文件面板",
+    'row.menu': "更多操作",
+    'render.more': "显示更多",
     'shortcut.noSession': '当前没有可用的会话面',
   },
   en: {
@@ -101,6 +103,8 @@ export const DICTS: Record<LocaleId, Record<string, string>> = {
     'star.cta': '★ Give a Star',
     'drawer.tip': 'Files', 'drawer.open': 'Open files drawer', 'drawer.label': 'Workspace Files',
     'shortcut.label': "Open workspace files panel",
+    'row.menu': "More actions",
+    'render.more': "Show more",
     'shortcut.noSession': 'No session surface is available',
   },
   ja: {
@@ -194,6 +198,8 @@ export const DICTS: Record<LocaleId, Record<string, string>> = {
     "drawer.open": "ファイル一覧を開く",
     "drawer.label": "ワークスペースのファイル",
     'shortcut.label': "ワークスペースファイルパネルを開く",
+    'row.menu': "その他の操作",
+    'render.more': "さらに表示",
     "shortcut.noSession": "利用できるセッションがありません",
   },
   es: {
@@ -287,6 +293,8 @@ export const DICTS: Record<LocaleId, Record<string, string>> = {
     "drawer.open": "Abrir el panel de archivos",
     "drawer.label": "Archivos del espacio de trabajo",
     'shortcut.label': "Abrir el panel de archivos del espacio de trabajo",
+    'row.menu': "Más acciones",
+    'render.more': "Mostrar más",
     "shortcut.noSession": "No hay ninguna sesión disponible",
   },
   fr: {
@@ -380,6 +388,8 @@ export const DICTS: Record<LocaleId, Record<string, string>> = {
     "drawer.open": "Ouvrir le panneau des fichiers",
     "drawer.label": "Fichiers de l'espace de travail",
     'shortcut.label': "Ouvrir le panneau des fichiers de l'espace de travail",
+    'row.menu': "Plus d'actions",
+    'render.more': "Afficher plus",
     "shortcut.noSession": "Aucune session disponible",
   },
   de: {
@@ -473,6 +483,8 @@ export const DICTS: Record<LocaleId, Record<string, string>> = {
     "drawer.open": "Dateipanel öffnen",
     "drawer.label": "Arbeitsbereich-Dateien",
     'shortcut.label': "Arbeitsbereich-Dateipanel öffnen",
+    'row.menu': "Weitere Aktionen",
+    'render.more': "Mehr anzeigen",
     "shortcut.noSession": "Keine Sitzung verfügbar",
   },
   ru: {
@@ -566,6 +578,8 @@ export const DICTS: Record<LocaleId, Record<string, string>> = {
     "drawer.open": "Открыть панель файлов",
     "drawer.label": "Файлы рабочей области",
     'shortcut.label': "Открыть панель файлов рабочей области",
+    'row.menu': "Другие действия",
+    'render.more': "Показать больше",
     "shortcut.noSession": "Нет доступной сессии",
   },
   pt: {
@@ -659,6 +673,8 @@ export const DICTS: Record<LocaleId, Record<string, string>> = {
     "drawer.open": "Abrir painel de arquivos",
     "drawer.label": "Arquivos do espaço de trabalho",
     'shortcut.label': "Abrir o painel de arquivos do espaço de trabalho",
+    'row.menu': "Mais ações",
+    'render.more': "Mostrar mais",
     "shortcut.noSession": "Nenhuma sessão disponível",
   },
 }

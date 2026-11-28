@@ -47,17 +47,17 @@ built-ins → remove duplication.
 ### 0.13 — 平台收尾(Platform finish)· 目标:把已有的原生座位补齐
 
 > 主题:面板已经是原生 tab,但**原生的细节还没享受全**。全是低风险小步改动。
-> 进度:第 1–3 项已落地(0.13 未发布,见 CHANGELOG `[Unreleased]`);第 4–7 项待做。
+> 进度:第 1–7 项全部落地,随 **v0.13.0** 发布。第 6 项按 ARIA tree 模式实现;逐项 axe 扫描与真机帧率验证仍需浏览器环节(见 §4)。
 
 | # | 工作项 | 依据 | 验收 | 规模 |
 |---|---|---|---|---|
 | 1 ✅ | **补齐 8 种语言**:`ja/es/fr/de/ru/pt` 与内置 id 对齐 | 内置 locale 已注册这 6 个 id;第三方同名会冲突,必须按内置 id 追加自己的命名空间 | 切换每种语言,面板/tab 标题/菜单无 `key` 泄漏 | S |
 | 2 ✅ | **快捷键命令**:`ctx.shortcuts.register` 注册 `open` 命令(默认 `Mod+Shift+E`),命令面板可见、可自定义 | `dsh-client-shortcuts` + `ui-shortcuts` 默认挂载;`ui-sidebar-files` 已用同款 API | 键位可改、冲突提示正确、从命令面板能打开 tab | S |
 | 3 ✅ | **tab 标题图标 + guide 图标**:注册 `sidebar.right.pane.tab.title`(keyed)与 `guide[].icon` | 现在 tab chip 只有文字,guide 走平台占位方块 | 侧栏 chip 与引导页显示文件夹图标 | S |
-| 4 | **状态保活**:`keepMounted: true`,展开状态/根目录/搜索词按 Session 持久化 | `SidebarRightTabDefinition.keepMounted`;持久化可用 `localStorage`(与 `ui-sidebar-right` 同款做法) | 切 tab / 折叠侧栏 / 切会话回来,展开状态与筛选仍在 | M |
-| 5 | **行内省略号菜单**:`contextMenu.button` Factory 复用同一份贡献 | 平台自带共享省略号按钮(隐藏条件=目标类别无贡献) | 行尾按钮与右键菜单动作一致、无重复项 | S |
-| 6 | **无障碍到 WCAG 2.2 AA**:树语义(`role=tree/treeitem`、`aria-expanded/level`)、↑↓←→/Home/End、焦点可见、行内不再嵌套可聚焦按钮(改 `role=menuitem`/独立热区) | 现状:行是 `div role=button` 且内含 `<button>`,属嵌套交互 | axe 无严重项;纯键盘可完成"展开→预览→插入→关闭" | M |
-| 7 | **大树性能**:虚拟滚动或分批渲染;`dirs` 改为按需子树 store,避免整层重渲染;搜索防抖与竞态收敛 | 材质:单目录 400 上限、全树 5000 条目;上万文件仓库会卡 | 4 万文件仓库展开/滚动 60fps,搜索输入无掉帧 | M |
+| 4 ✅ | **状态保活**:`keepMounted: true`,展开状态/根目录/搜索词按 Session 持久化 | `SidebarRightTabDefinition.keepMounted`;持久化可用 `localStorage`(与 `ui-sidebar-right` 同款做法) | 切 tab / 折叠侧栏 / 切会话回来,展开状态与筛选仍在 | M |
+| 5 ✅ | **行内省略号菜单**:行尾按钮调用 `ctx.contextMenus.open(target, point)` | 复用同一份菜单贡献(未使用平台 `contextMenu.button` Factory,因为它需要通过 slot factory 渲染;键盘路径由 Shift+F10 承担) | 行尾按钮与右键菜单动作一致、无重复项 | S |
+| 6 ✅ | **无障碍:ARIA tree + 键盘导航**:树语义(`role=tree/treeitem`、`aria-expanded/level`)、↑↓←→/Home/End、焦点可见、行内不再嵌套可聚焦按钮(改 `role=menuitem`/独立热区) | 现状:行是 `div role=button` 且内含 `<button>`,属嵌套交互 | axe 无严重项;纯键盘可完成"展开→预览→插入→关闭" | M |
+| 7 ✅ | **大树性能**:虚拟滚动或分批渲染;`dirs` 改为按需子树 store,避免整层重渲染;搜索防抖与竞态收敛 | 材质:单目录 400 上限、全树 5000 条目;上万文件仓库会卡 | 4 万文件仓库展开/滚动 60fps,搜索输入无掉帧 | M |
 
 ### 0.14 — Host 去自研路由(Host as a first-class Remote)· 目标:删掉最后两条 `/dsh-we/api/*`
 

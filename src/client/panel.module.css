@@ -84,7 +84,24 @@
 .dshwe-addbtn:hover { color: var(--dsw-alias-label-primary, #e8e8e8); background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
 .dshwe-hintline { display: flex; align-items: center; gap: 6px; padding: 0 18px 8px; color: var(--dsw-alias-label-caption, #8a8a8a); font-size: 11px; }
 .dshwe-tree { flex: 1; overflow: auto; padding: 2px 6px 10px; }
-.dshwe-row { display: flex; align-items: center; gap: 7px; padding: 4.5px 10px; cursor: pointer; user-select: none; white-space: nowrap; border: 0; width: 100%; text-align: left; background: transparent; color: inherit; font: inherit; border-radius: 10px; }
+.dshwe-row {
+  display: flex; align-items: center; gap: 7px; padding: 4.5px 10px; cursor: pointer; user-select: none;
+  white-space: nowrap; border: 0; width: 100%; text-align: left; background: transparent; color: inherit;
+  font: inherit; border-radius: 10px; min-height: 28px; box-sizing: border-box;
+  /* 大列表:跳过视口外行的渲染工作,同时给出稳定的占位高度(与 min-height 一致) */
+  content-visibility: auto; contain-intrinsic-size: auto 28px;
+}
+.dshwe-row:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; }
+.dshwe-row-menu {
+  margin-left: auto; flex: none; width: 18px; height: 18px; display: inline-flex; align-items: center;
+  justify-content: center; border-radius: 6px; color: var(--dsw-alias-label-caption, #8a8a8a);
+  cursor: pointer; opacity: 0; transition: opacity .12s ease;
+}
+.dshwe-row:hover .dshwe-row-menu, .dshwe-row:focus-visible .dshwe-row-menu { opacity: 1 }
+.dshwe-row-menu:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.16)); color: inherit; }
+@media (prefers-reduced-motion: reduce) { .dshwe-row-menu { transition: none } }
+/* 预览按钮与命中行号现在是 span(树内不放嵌套可聚焦控件),补齐点击区域与光标 */
+.dshwe-preview-btn, .dshwe-crow-line { cursor: pointer; }
 .dshwe-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
 .dshwe-row-file { cursor: grab; }
 .dshwe-row-file:active { cursor: grabbing; }

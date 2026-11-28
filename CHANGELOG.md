@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] — 0.13 平台收尾(进行中)
+## [v0.13.0] - 2026-11-28 — 平台收尾
 
 ### 新功能 Feature
 
@@ -8,9 +8,14 @@
 - **快捷键命令** — 通过 `ctx.shortcuts.register` 注册 `workspace.explorer.open`(默认 ⌘/Ctrl+Shift+E),命令标签本地化、别名可搜索、可用性由自己判定(没有会话面时返回本地化的拒绝原因);不占用任何既有默认绑定 / **Shortcut command** — `workspace.explorer.open` (⌘/Ctrl+Shift+E) with a localized label, searchable aliases and its own availability check; verified that no shipped default already uses that binding.
 - **tab 标题图标 + 引导页图标** — 注册 keyed `sidebar.right.pane.tab.title`(文件夹图标 + 标题,不再只有纯文字),并给引导页条目补 `guide[].icon`;图标自绘,不引入 `ui-primitives` / **Tab chip and guide icons** — a keyed title slot plus a guide glyph, drawn locally so no runtime dependency on `ui-primitives` is added.
 
+- **面板状态按会话持久化** — 根目录 / 展开项 / 搜索词 / tab 页按 Session 存进 `localStorage`(带版本前缀),并给 tab 类型加 `keepMounted`,折叠侧栏或切换会话回来不再丢浏览位置;读写都做严格校验(拒绝 `..`、绝对路径、超长与脏 JSON),坏数据直接忽略 / **Per-session panel state** — root, expanded dirs, filter and active tab persist per Session, with `keepMounted` on the tab type so collapsing the sidebar or switching back keeps your place; every read/write is validated (no traversal, no absolute paths, no oversized or corrupt JSON).
+- **无障碍:真正的 ARIA tree** — 容器 `role="tree"`(可多选)、行 `role="treeitem"` + `aria-level` / `aria-expanded` / `aria-selected` / `aria-current`,roving tabindex,方向键导航(↑↓ 移动、→ 展开/进入、← 收起/回父级、Home/End),焦点有可见描边;树行内的预览按钮与命中行号改为非聚焦的 `span`(等价操作走 P 键 / 右键菜单),消除 treeitem 内嵌套可聚焦控件的 a11y 硬伤;搜索结果(含内容命中行)也进入同一套键盘序列,且**键盘导航集合与渲染预算严格一致**(避免焦点指向未渲染的行);行内提示改为 `role="status"` 实时区域 / **Real ARIA tree** — container/treeitem roles with level/expanded/selected/current, roving tabindex, full arrow-key navigation and a visible focus ring; the in-row preview and hit-line affordances became non-focusable spans (P key / context menu cover the keyboard path), removing nested interactive controls from a treeitem, and the toast is a `role="status"` live region.
+- **行内省略号菜单** — 每行右侧的「更多操作」按钮在按钮下方打开平台共享菜单(与右键同一份贡献、同一套动作),行悬停/聚焦时显示 / **Row ellipsis menu** — a per-row "more actions" affordance opens the same shared platform menu as right-click, revealed on hover/focus.
+- **大仓库渲染预算** — 单次最多渲染 800 行,超出显示「显示更多」(每次 +800);搜索结果同样受约束;行样式加 `content-visibility: auto` + `contain-intrinsic-size`,让视口外的行跳过渲染工作 / **Large-repository render budget** — at most 800 rows per paint with a "show more" step (search results included), plus `content-visibility: auto` on rows so off-screen rows skip layout/paint.
+
 ### 测试 Tests
 
-- 166 个用例 / 9 个文件(新增 34 个语言一致性用例、3 个接线用例)/ 166 cases across 9 files (34 locale-parity, 3 new wiring).
+- 178 个用例 / 10 个文件(新增 12 个面板状态用例、34 个语言一致性用例、4 个接线用例)/ 178 cases across 10 files (12 panel-state, 34 locale-parity, 4 wiring).
 
 ## [v0.12.0] - 2026-11-28
 

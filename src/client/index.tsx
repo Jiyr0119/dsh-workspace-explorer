@@ -14,11 +14,19 @@ import {
   isInsideRoot, isNotTextCode, normalizeRoot, remoteList, remotePage, remoteSearchNames, remoteWatch, remoteWholeText,
   setWorkspaceFilesFace, shouldFallbackToLegacy, workspaceFilesFace,
 } from './platform'
+import { loadPanelState, savePanelState } from './panel-state'
+import type { PanelStateSnapshot } from './panel-state'
 import type { PlatformFailure, WorkspaceFilesFace } from './platform'
 
 const MARKER = 'application/x-dsh-ws-file'
 /** 实时刷新最多同时监听的目录数(超出部分仍可手动刷新,避免一次开几十条流)。 */
 const MAX_DIR_WATCHES = 24
+/** 单次渲染的最大行数;超出后由「显示更多」继续(避免上万节点一次性建 DOM)。 */
+const MAX_RENDER_ROWS = 800
+/** 每次「显示更多」增加的行数。 */
+const RENDER_ROWS_STEP = 800
+/** 恢复会话状态时最多补读的展开目录数(避免挂载瞬间的请求尖峰)。 */
+const MAX_RESTORE_DIRS = 50
 /** 原生右侧栏 tab 的实现 id:必须是唯一值,同时是 body 注册的 key(用包名是官方惯例)。 */
 const TAB_ID = '@jiyr0119/dsh-workspace-explorer'
 /** tab 类型:页面类型(不认领资源地址),由 `ctx.sidebarRight.openTab(kind)` 打开。 */
@@ -116,6 +124,9 @@ interface ShortcutCommandLike {
   resolve: (context: { target: Element | null }) => { status: 'handled'; run: () => void } | { status: 'blocked'; reason: string }
 }
 let sidebarRightSvc: SidebarRightLike | null = null
+/** 平台菜单服务(ctx.contextMenus):行内省略号按钮与键盘共用同一份贡献。 */
+let contextMenusSvc: ContextMenusLike | null = null
+
 /** 原生右侧栏 tab 是否已注册(DSH 0.2.2+):是则面板走 tab,浮层只作为旧版兜底。 */
 let nativeTabEnabled = false
 /** openTab 失败过一次时强制走浮层(原生 tab 不可用的临时降级)。 */
@@ -629,14 +640,28 @@ function Panel(props: {
   useEffect(() => subscribeCwd((c) => setCwd(c ?? undefined)), [])
   const effectiveCwd = (sessionCwd ?? cwd ?? null) as string | null
 
-  const [root, setRoot] = useState<string | null>(null)
+  // 每个 Session 一份 UI 快照(根目录 / 展开项 / 搜索词 / tab 页):
+  // 只在挂载时读一次;写入由下方的防抖 effect 负责。
+  const persistedRef = useRef<PanelStateSnapshot | null | undefined>(undefined)
+  if (persistedRef.current === undefined) persistedRef.current = loadPanelState(sessionId)
+  const persisted = persistedRef.current ?? null
+
+  const [root, setRoot] = useState<string | null>(persisted?.root ?? null)
   const [dirs, setDirs] = useState<Record<string, { loading: boolean; error: string | null; entries: WsEntry[]; truncated: boolean }>>({})
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const [filter, setFilter] = useState('')
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {}
+    for (const rel of persisted?.expanded ?? []) initial[rel] = true
+    return initial
+  })
+  const [filter, setFilter] = useState(persisted?.filter ?? '')
   const [preview, setPreview] = useState<{ entry: WsEntry; loading: boolean; data: PeekResult | null; error: string | null; page: number; mode: 'preview' | 'edit'; editContent: string; dirty: boolean; saving: boolean; saveError: string | null } | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [selAnchor, setSelAnchor] = useState<string | null>(null)
-  const [tab, setTab] = useState<'files' | 'settings'>('files')
+  const [tab, setTab] = useState<'files' | 'settings'>(persisted?.tab ?? 'files')
+  // 树的无障碍焦点(roving tabindex,键为"已渲染行"的唯一 nav key)与大列表渲染上限
+  const [focusedKey, setFocusedKey] = useState<string | null>(null)
+  const [renderCap, setRenderCap] = useState(MAX_RENDER_ROWS)
+  const treeRef = useRef<HTMLDivElement | null>(null)
   const [c, setC] = useState(getCfg())
   useEffect(() => subscribeCfg(setC), [])
 
@@ -721,14 +746,50 @@ function Panel(props: {
     }
   }, [sessionId, effectiveCwd, c.hideNoise])
 
+  // 首次渲染且快照指向同一个根目录时保留已展开项,只把它们的目录读回来
+  const restoredRef = useRef(false)
   useEffect(() => {
     if (root === null) return
-    setDirs({}); setExpanded({}); setPreview(null); setSelected(new Set()); setSelAnchor(null)
+    const restoring = !restoredRef.current
+      && persisted !== null
+      && persisted.root !== null
+      && normalizeRoot(persisted.root) === normalizeRoot(root)
+    restoredRef.current = true
+    setDirs({})
+    setFocusedKey(null)
+    setRenderCap(MAX_RENDER_ROWS)
+    if (!restoring) setExpanded({})
+    setPreview(null); setSelected(new Set()); setSelAnchor(null)
     void loadDir(root, '')
+    if (restoring) {
+      // 恢复时最多补读前 50 个展开目录:持久化允许到 400 项,一次性打 400 个请求不合适
+      const restore = Object.keys(expanded)
+      if (restore.length > MAX_RESTORE_DIRS) {
+        console.info(`[dsh-workspace-explorer] restoring ${MAX_RESTORE_DIRS} of ${restore.length} expanded dirs`)
+      }
+      const restored = restore.slice(0, MAX_RESTORE_DIRS)
+      // 只保留真正恢复的目录,避免超出上限的目录显示"已展开但没有子项/没有加载中提示"
+      if (restored.length !== restore.length) {
+        setExpanded(Object.fromEntries(restored.map((rel) => [rel, true])))
+      }
+      for (const rel of restored) void loadDir(root, rel)
+    }
     // 同步工作区根目录给 @ 触发源
     setActiveRoot(root)
     return () => setActiveRoot(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root, loadDir])
+
+  // 面板状态写回(防抖):根目录 / 展开项 / 搜索词 / tab 页,按 Session 隔离。
+  // cleanup 里同步补写一次,避免 250ms 内切换会话/关闭 tab 丢掉最后一次改动。
+  useEffect(() => {
+    const snapshot = { root, expanded: Object.keys(expanded), filter, tab }
+    const timer = setTimeout(() => { savePanelState(sessionId, snapshot) }, 250)
+    return () => {
+      clearTimeout(timer)
+      savePanelState(sessionId, snapshot)
+    }
+  }, [root, expanded, filter, tab, sessionId])
 
   // 噪声目录开关变化时,重新加载已展开的目录 + 清除 @ 触发源的文件缓存
   useEffect(() => {
@@ -1209,27 +1270,130 @@ function Panel(props: {
    * 平台右键菜单绑定:把行绑到内置 `file` / `directory` 目标,平台负责定位、
    * 焦点、键盘(Shift+F10 / 上下文菜单键)与动作执行;这里只保留行自身的键盘行为。
    */
-  const rowTrigger = (entry: WsEntry, line?: number): {
+  /** 行的平台菜单目标:右键、行内省略号、键盘触发共用同一份。 */
+  const targetFor = (entry: WsEntry, line?: number): MenuTargetLike | null => {
+    const sid = sessionId ?? readCurrentSessionId?.()
+    if (sid === undefined) return null
+    return entry.type === 'directory'
+      ? { kind: 'directory', value: { sessionId: sid, path: entry.path } }
+      : { kind: 'file', value: { sessionId: sid, path: entry.path, ...(line === undefined ? {} : { line }) } }
+  }
+
+  /** 当前可见行(展开树或搜索结果)。 */
+  const visibleRows = flatVisible()
+
+  /**
+   * 键盘可导航的行集合,**必须与本次真正渲染出来的行一致**(渲染有 800 行预算):
+   * 若用未截断的可见行做导航,End/↓ 会把焦点指向从未渲染的行,焦点停住且树失去 tab 停靠点。
+   */
+  interface NavRow { key: string; rel: string; type: 'directory' | 'file'; line?: number; depth: number }
+  const searchMode = q !== ''
+  const navRows: NavRow[] = (() => {
+    if (!searchMode) {
+      return visibleRows.slice(0, renderCap).map((entry) => ({
+        key: entry.rel, rel: entry.rel, type: entry.type,
+        depth: Math.max(0, entry.rel.split('/').length - 1),
+      }))
+    }
+    const rows: NavRow[] = []
+    for (const entry of visibleRows.slice(0, renderCap)) {
+      rows.push({ key: entry.rel, rel: entry.rel, type: entry.type, depth: 0 })
+    }
+    for (const hit of contentHits.slice(0, renderCap)) {
+      rows.push({ key: `${hit.rel}:${hit.line}`, rel: hit.rel, type: 'file', line: hit.line, depth: 0 })
+    }
+    return rows
+  })()
+  const focusKey = navRows.some((row) => row.key === focusedKey) ? focusedKey : (navRows[0]?.key ?? null)
+
+  const rowKeyDown = (entry: WsEntry): ((ev: React.KeyboardEvent) => void) => (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault()
+      if (entry.type === 'directory') toggle(entry.rel)
+      else insertMarker(entry)
+    } else if (ev.key === 'p' && entry.type !== 'directory') {
+      ev.preventDefault()
+      void openPreview(entry)
+    }
+  }
+
+  const rowTrigger = (entry: WsEntry, navKey: string, line?: number): {
     onContextMenu?: (ev: React.MouseEvent) => void
     onKeyDown: (ev: React.KeyboardEvent) => void
     tabIndex: number
   } => {
-    const onKeyDown = (ev: React.KeyboardEvent): void => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
-        ev.preventDefault()
-        if (entry.type === 'directory') toggle(entry.rel)
-        else insertMarker(entry)
-      } else if (ev.key === 'p' && entry.type !== 'directory') {
-        ev.preventDefault()
-        void openPreview(entry)
+    const onKeyDown = rowKeyDown(entry)
+    const tabIndex = focusKey === navKey ? 0 : -1
+    const target = targetFor(entry, line)
+    if (menuBindings === undefined || target === null) return { onKeyDown, tabIndex }
+    // 平台提供 onContextMenu / onKeyDown(Shift+F10、上下文菜单键);tabindex 用 roving
+    const trigger = menuBindings.getTriggerProps(target, { onKeyDown })
+    return { onContextMenu: trigger.onContextMenu, onKeyDown: trigger.onKeyDown ?? onKeyDown, tabIndex }
+  }
+
+  /** 把键盘焦点交给某一行(roving tabindex 的焦点移动必须显式 focus)。 */
+  const focusRow = (key: string | null): void => {
+    setFocusedKey(key)
+    if (key === null) return
+    const move = (): void => {
+      const rows = treeRef.current?.querySelectorAll<HTMLElement>('[data-nav-key]')
+      if (rows === undefined) return
+      for (const row of rows) {
+        if (row.dataset.navKey === key) { row.focus({ preventScroll: false }); return }
       }
     }
-    const sid = sessionId ?? readCurrentSessionId?.()
-    if (menuBindings === undefined || sid === undefined) return { onKeyDown, tabIndex: 0 }
-    const target: MenuTargetLike = entry.type === 'directory'
-      ? { kind: 'directory', value: { sessionId: sid, path: entry.path } }
-      : { kind: 'file', value: { sessionId: sid, path: entry.path, ...(line === undefined ? {} : { line }) } }
-    return menuBindings.getTriggerProps(target, { onKeyDown }) as { onKeyDown: (ev: React.KeyboardEvent) => void; tabIndex: number }
+    // 展开/收起会改动 DOM,等这一帧提交后再聚焦
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(move)
+    else move()
+  }
+
+  /** 树级方向键导航(ARIA tree 模式):↑↓ 移动、→ 展开/进入、← 收起/回父级、Home/End。 */
+  const onTreeKeyDown = (ev: React.KeyboardEvent): void => {
+    if (ev.defaultPrevented) return
+    const rows = navRows
+    if (rows.length === 0) return
+    const index = Math.max(0, rows.findIndex((row) => row.key === focusKey))
+    const current = rows[index]
+    const moveTo = (next: number): void => {
+      ev.preventDefault()
+      focusRow(rows[Math.min(rows.length - 1, Math.max(0, next))]?.key ?? null)
+    }
+    switch (ev.key) {
+      case 'ArrowDown': moveTo(index + 1); break
+      case 'ArrowUp': moveTo(index - 1); break
+      case 'Home': moveTo(0); break
+      case 'End': moveTo(rows.length - 1); break
+      case 'ArrowRight':
+        // 只在目录树模式下展开/进入详情;搜索结果里 → 不做额外动作
+        if (searchMode || current?.type !== 'directory') return
+        ev.preventDefault()
+        if (!expanded[current.rel]) toggle(current.rel)
+        else focusRow(rows[index + 1]?.key ?? current.key)
+        break
+      case 'ArrowLeft': {
+        if (searchMode) return
+        if (current?.type === 'directory' && expanded[current.rel]) {
+          ev.preventDefault()
+          toggle(current.rel)
+          break
+        }
+        const parent = current === undefined ? '' : current.rel.split('/').slice(0, -1).join('/')
+        if (parent !== '') { ev.preventDefault(); focusRow(parent) }
+        break
+      }
+      default: break
+    }
+  }
+
+  /** 行内省略号按钮:在按钮下方打开平台共享菜单(与右键同一份贡献)。 */
+  const openRowMenu = (entry: WsEntry, ev: React.MouseEvent, navKey: string, line?: number): void => {
+    ev.preventDefault()
+    ev.stopPropagation()
+    const target = targetFor(entry, line)
+    if (target === null || contextMenusSvc === null) return
+    const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect()
+    setFocusedKey(navKey)
+    contextMenusSvc.open(target, { x: rect.left, y: rect.bottom })
   }
 
   const rowFor = (entry: WsEntry, depth: number, isExp: boolean): React.ReactNode => {
@@ -1237,48 +1401,76 @@ function Panel(props: {
     const isSel = selected.has(entry.rel)
     const isPreviewActive = preview?.entry.rel === entry.rel
     return (
-      <div key={entry.rel} role="button" {...rowTrigger(entry)}
+      <div key={entry.rel} role="treeitem" {...rowTrigger(entry, entry.rel)}
+        aria-level={depth + 1}
+        aria-expanded={isDir ? isExp : undefined}
+        aria-selected={isSel}
+        aria-current={isPreviewActive ? 'true' : undefined}
+        data-nav-key={entry.rel}
+        onFocus={() => setFocusedKey(entry.rel)}
         className={C('dshwe-row') + (isDir ? ` ${C('dshwe-row-dir')}` : ` ${C('dshwe-row-file')}`) + (isSel ? ` ${C('dshwe-row-sel')}` : '') + (isPreviewActive ? ` ${C('dshwe-row-active')}` : '')}
         style={{ paddingLeft: 10 + depth * 16 }}
         title={entry.path + (isDir ? '' : ` · ${tr('row.tip')}`)}
         draggable
         onDragStart={(ev) => onDragStart(ev, entry)}
         onClick={(ev) => onRowClick(ev, entry)}>
-        <span className={C('dshwe-chev-slot')}>{isDir ? <ChevronSvg open={isExp} /> : null}</span>
+        <span className={C('dshwe-chev-slot')} aria-hidden="true">{isDir ? <ChevronSvg open={isExp} /> : null}</span>
         {!isDir ? (
-          <button type="button" className={C('dshwe-preview-btn') + (isPreviewActive ? ` ${C('dshwe-preview-btn-on')}` : '')}
-            title={tr('edit.preview.tip')} aria-label={tr('edit.preview.tip')}
+          // 预览按钮对键盘用户隐藏(等价操作:P 键 / 右键菜单),避免 treeitem 内出现嵌套可聚焦控件
+          <span role="presentation" aria-hidden="true"
+            className={C('dshwe-preview-btn') + (isPreviewActive ? ` ${C('dshwe-preview-btn-on')}` : '')}
+            title={tr('edit.preview.tip')}
             onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
             onClick={(e) => { e.stopPropagation(); void openPreview(entry) }}>
             <svg viewBox="0 0 16 16" width={15} height={15} aria-hidden="true">
               <path d="M1.5 8s2.6-4.5 6.5-4.5S14.5 8 14.5 8 11.9 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinejoin="round" />
             </svg>
-          </button>
+          </span>
         ) : null}
         {iconFor(entry, isExp)}
         <span className={C('dshwe-name')}>{entry.name}</span>
         {!isDir && c.showSize && entry.size != null ? <span className={C('dshwe-size')}>{fmtSize(entry.size)}</span> : null}
         {!isDir && isPreviewActive ? <span className={C('dshwe-row-preview-dot')} /> : null}
+        {contextMenusSvc !== null ? (
+          <span role="presentation" aria-hidden="true" className={C('dshwe-row-menu')} title={tr('row.menu')}
+            onClick={(ev) => openRowMenu(entry, ev, entry.rel)}>⋯</span>
+        ) : null}
       </div>
     )
   }
+
+  // 单次渲染预算:超过 MAX_RENDER_ROWS 后由「显示更多」继续,避免上万行同时建 DOM
+  const budget = { remaining: renderCap }
+  let capped = false
 
   const renderTree = (rel: string, depth: number): React.ReactNode[] => {
     const data = dirs[rel]
     if (!data) return []
     const rows: React.ReactNode[] = []
     for (const entry of data.entries) {
+      if (budget.remaining <= 0) { capped = true; break }
+      budget.remaining--
       const isDir = entry.type === 'directory'
       const isExp = isDir && !!expanded[entry.rel]
       rows.push(rowFor(entry, depth, isExp))
       if (isExp) rows.push(...renderTree(entry.rel, depth + 1))
     }
     const noteKey = (tag: string): string => `${rel}::${tag}`
-    if (data.truncated) rows.push(<div key={noteKey('trunc')} className={C('dshwe-note')}>{tr('truncated', { n: data.entries.length })}</div>)
-    if (data.loading) rows.push(<div key={noteKey('load')} className={C('dshwe-note')}><span className={C('dshwe-spin')} />{tr('loading')}</div>)
-    if (data.error) rows.push(<div key={noteKey('err')} className={C('dshwe-note dshwe-note-err')}>{tr('load.fail')}{data.error}</div>)
+    // 树容器里只应有 treeitem;这些提示是状态说明,标记为 none 以免被当成树节点
+    if (data.truncated) rows.push(<div key={noteKey('trunc')} role="none" className={C('dshwe-note')}>{tr('truncated', { n: data.entries.length })}</div>)
+    if (data.loading) rows.push(<div key={noteKey('load')} role="none" className={C('dshwe-note')}><span className={C('dshwe-spin')} />{tr('loading')}</div>)
+    if (data.error) rows.push(<div key={noteKey('err')} role="none" className={C('dshwe-note dshwe-note-err')}>{tr('load.fail')}{data.error}</div>)
     return rows
   }
+
+  /** 「显示更多」按钮:提高渲染上限。 */
+  const showMore = (): React.ReactNode => (
+    <div key="render-more" className={C('dshwe-note')}>
+      <button type="button" className={C('dshwe-prevbtn')} onClick={() => setRenderCap((cap) => cap + RENDER_ROWS_STEP)}>
+        {tr('render.more')}
+      </button>
+    </div>
+  )
 
   // 内容命中行:文件名 + 行号 + 片段(命中高亮);点击插入引用
   const contentRowFor = (hit: SearchHit): React.ReactNode => {
@@ -1288,22 +1480,23 @@ function Panel(props: {
       size: null,
     }
     return (
-      <div key={`c:${hit.rel}:${hit.line}`} role="button" {...rowTrigger(entry, hit.line)}
+      <div key={`c:${hit.rel}:${hit.line}`} role="treeitem" {...rowTrigger(entry, `${hit.rel}:${hit.line}`, hit.line)}
+        aria-level={1}
+        data-nav-key={`${hit.rel}:${hit.line}`}
+        onFocus={() => setFocusedKey(`${hit.rel}:${hit.line}`)}
         className={C('dshwe-row') + ` ${C('dshwe-row-file')} ${C('dshwe-crow')}`}
         title={entry.path + ` · L${hit.line} · ${tr('row.tip')}`}
         draggable
         onDragStart={(ev) => onDragStart(ev, entry)}
         onClick={() => insertMarker(entry)}>
-        <span className={C('dshwe-chev-slot')} />
+        <span className={C('dshwe-chev-slot')} aria-hidden="true" />
         {iconFor(entry, false)}
         <span className={C('dshwe-name')}>{hit.name}</span>
-        <button type="button" className={C('dshwe-crow-line')}
-          title={tr('row.jump')}
-          aria-label={tr('row.jump')}
+        <span role="presentation" aria-hidden="true" className={C('dshwe-crow-line')} title={tr('row.jump')}
           onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
           onClick={(e) => { e.stopPropagation(); openInSidebarAt(entry, hit.line) }}>
           :{hit.line}
-        </button>
+        </span>
         <span className={C('dshwe-crow-snippet')}>
           {hit.text.slice(0, hit.start)}
           <mark className={C('dshwe-mark')}>{hit.text.slice(hit.start, hit.end)}</mark>
@@ -1318,10 +1511,14 @@ function Panel(props: {
     const hits: WsEntry[] = []
     collectAllMatches(hits)
     const none = !contentLoading && hits.length === 0 && contentHits.length === 0
+    // 搜索结果同样受渲染预算约束,避免大仓库搜索一次铺几千个节点
+    const nameHits = hits.slice(0, renderCap)
+    const contentSlice = contentHits.slice(0, renderCap)
+    const searchCapped = hits.length > nameHits.length || contentHits.length > contentSlice.length
     body = (
       <>
         <div className={C('dshwe-note')}>{tr('hit.name', { n: hits.length })}</div>
-        {hits.map((h) => rowFor(h, 0, false))}
+        {nameHits.map((h) => rowFor(h, 0, false))}
         {contentLoading ? <div className={C('dshwe-note')}><span className={C('dshwe-spin')} />{tr('hit.content.load')}</div> : null}
         {!contentLoading && contentHits.length > 0 ? (
           <>
@@ -1329,7 +1526,7 @@ function Panel(props: {
               {tr('hit.content', { n: contentHits.length })}
               {contentTruncated ? ` · ${tr('truncated', { n: contentHits.length })}` : ''}
             </div>
-            {contentHits.map((h) => contentRowFor(h))}
+            {contentSlice.map((h) => contentRowFor(h))}
           </>
         ) : null}
         {none ? <div className={C('dshwe-empty')}>{tr('hit.none', { q: filter })}</div> : null}
@@ -1440,8 +1637,16 @@ function Panel(props: {
         ) : null}
       </div>
       <div className={C('dshwe-hintline')}><span>↩</span>{tr('hint')}</div>
-      {flash !== '' ? <div className={C('dshwe-note')}>{flash}</div> : null}
-      <div className={C('dshwe-tree')}>{body}</div>
+      {flash !== '' ? <div className={C('dshwe-note')} role="status" aria-live="polite">{flash}</div> : null}
+      <div className={C('dshwe-tree')} role="tree" aria-label={tr('panel.title')} aria-multiselectable="true"
+        ref={treeRef} onKeyDown={onTreeKeyDown}>{body}</div>
+      {/* 「显示更多」放在树容器之外:树里只能是 treeitem,按钮会成为一个多余的 tab 停靠点 */}
+      {(() => {
+        const overName = searchMode && visibleRows.length > renderCap
+        const overContent = searchMode && contentHits.length > renderCap
+        const overTree = !searchMode && capped
+        return overName || overContent || overTree ? showMore() : null
+      })()}
       {selected.size > 0 ? (
         <div className={C('dshwe-selbar')}>
           <span className={C('dshwe-selbar-count')}>{tr('sel.count', { n: selected.size })}</span>
@@ -1743,6 +1948,8 @@ interface MenuActionLike {
 interface ContextMenusLike {
   register(contribution: MenuContributionLike): () => void
   notify(text: string, success?: boolean): void
+  /** 在指定视口坐标打开共享菜单(行内省略号按钮使用)。 */
+  open(target: MenuTargetLike, point: { x: number; y: number }): void
 }
 
 interface SlotsLike {
@@ -1950,6 +2157,8 @@ function applyImpl(ctx: CtxLike): void {
         id: TAB_ID,
         kind: TAB_KIND,
         priority: 'extension',
+        // 折叠侧栏 / 切走再回来不重挂载,展开状态与滚动位置得以保留
+        keepMounted: true,
         title: () => tr('panel.title'),
         guide: [{
           id: 'workspace',
@@ -2029,6 +2238,7 @@ function applyImpl(ctx: CtxLike): void {
     ctx.inject(['contextMenus'], (scope) => {
       const menus = (scope as unknown as { contextMenus?: ContextMenusLike }).contextMenus
       if (menus === undefined) return
+      contextMenusSvc = menus
       const buildActions = (
         target: { sessionId: string; path: string; line?: number },
         kind: 'file' | 'directory',
@@ -2108,7 +2318,10 @@ function applyImpl(ctx: CtxLike): void {
         )) as unknown as () => void)
       }
       console.info('[dsh-workspace-explorer] context menu contributions registered')
-      return () => { for (const dispose of disposers) { try { dispose() } catch { /* 已随插件卸载回收 */ } } }
+      return () => {
+        if (contextMenusSvc === menus) contextMenusSvc = null
+        for (const dispose of disposers) { try { dispose() } catch { /* 已随插件卸载回收 */ } }
+      }
     })
   } catch {
     // 组合未挂载 ui-context-menu:行右键退回浏览器原生菜单
