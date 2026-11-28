@@ -22,6 +22,14 @@
 .dshwe-popup-on { opacity: 1; transform: translateY(0) scale(1); }
 @media (prefers-reduced-motion: reduce) { .dshwe-popup { transition: none } }
 .dshwe-popup .dshwe-panel { position: static; top: auto; right: auto; bottom: auto; width: auto; height: auto; min-height: 0; flex: 1; border: 0; border-left: 0; border-radius: 0; box-shadow: none; pointer-events: auto; }
+/* 原生右侧栏 tab 形态:由平台侧栏给尺寸,面板铺满 tab 内容区,不再自绘浮起表面 */
+.dshwe-tabwrap { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.dshwe-panel.dshwe-panel-tab {
+  position: static; inset: auto; width: auto; height: 100%; min-height: 0;
+  border: 0; border-radius: 0; box-shadow: none; background: transparent;
+  pointer-events: auto;
+}
+.dshwe-panel.dshwe-panel-tab .dshwe-tree { min-height: 0; }
 /* 会话头部入口:功能名称 + 图标胶囊(对标 DSH 原生 session log 下载按钮) */
 .dshwe-hicon {
   border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35));
@@ -256,6 +264,3 @@
 .dshwe-crow-snippet { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dsw-alias-label-secondary, #9a9a9a); }
 .dshwe-mark { background: rgba(255, 196, 0, .25); color: inherit; border-radius: 3px; padding: 0 1px; }
 /* ---- 行右键菜单:复制路径 / 在文件管理器中显示 ---- */
-.dshwe-ctx { position: fixed; z-index: 120; min-width: 184px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--dsw-alias-bg-layer-2, #2c2c2c); border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
-.dshwe-ctx-item { border: 0; background: transparent; color: inherit; font: inherit; font-size: 12.5px; text-align: left; padding: 6px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
-.dshwe-ctx-item:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, .14)); }

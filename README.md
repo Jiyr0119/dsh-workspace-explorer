@@ -52,6 +52,11 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - 👁 **Paginated preview** — preview any text file with prev/next line paging (total lines & current page shown); insert the reference, or paste the full content for small files (≤ 32 KB)
 - ✏️ **Split view preview** — click the 👁 icon before any file to open a 340px left-side preview panel; the file tree stays visible on the right for easy navigation
 - 📝 **File editing** — click "Edit" in the preview panel to enter textarea mode; save writes directly to disk with change detection (warns if the file was modified externally)
+- 🗂 **Native right-sidebar tab** — the explorer docks as a first-class DSH right-sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; the header pill opens it via `ctx.sidebarRight.openTab(kind)`
+- 🖱 **Platform context menu** — row actions (insert reference / insert content / open at line / copy path) are contributed to DSH's shared `file` and `directory` menus, so they also appear in file menus opened by other plugins, with the platform's focus, keyboard and dismissal behaviour
+- 🔄 **Live refresh** — expanded directories and the open preview follow `workspaceFiles.changes`, so external edits show up without pressing refresh
+- 🎯 **Jump to a search hit** — click the `:line` chip of a content hit to open the file at that line in DSH's native right-sidebar preview (`openResource(address, { params: { line } })`)
+- 🛡 **Platform-native file access** — directory listing, paged reads, binary detection and name search go through the official `workspaceFiles` Remote (Session-bound, sandbox-aware); the legacy JSON routes remain only for older DSH builds and are gated by method/Origin/`content-type` plus a workspace-root allowlist
 - 🌐 **i18n** — zh/en dictionaries registered through DSH's locale service; the panel follows the DSH UI language
 
 ## Quick Start
@@ -59,7 +64,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 ### Installation & usage
 
 **Way 1 · Native install via `dsh plugin add` / storefront (recommended)**
-One command installs the full plugin — no build step, no config changes. The npm package ships a native host half (`lib/index.js`, webServer JSON routes incl. `/dsh-we/api/config`) **and** a browser bundle (`lib/client.js` via `dsh.plugin.json`).
+One command installs the full plugin — no build step, no config changes. The npm package ships a native host half (`lib/index.js`: webServer JSON routes plus a workspace-root allowlist) **and** a browser bundle (`lib/client.js`, declared by `dsh.client` + `dsh.bundle.patch` in `package.json`).
 
 ```bash
 dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
@@ -87,10 +92,11 @@ See [`docs/install.md`](./docs/install.md) for details.
 
 ### Usage
 
-1. Click the **“Workspace Files” pill** (feature name + folder icon) at the top right of the session header, beside the Session log button, to open the popup.
+1. Click the **“Workspace Files” pill** (feature name + folder icon) at the top right of the session header, beside the Session log button, to open the explorer tab in the right sidebar.
 2. Expand directories to browse files.
 3. Click a file, or drag it into the composer, then send.
-4. Use the **Settings** tab at the top of the popup (or DSH Settings → Workspace Explorer) to adjust panel behavior.
+4. Use the **Settings** tab at the top of the panel (or DSH Settings → Workspace Explorer) to adjust panel behavior.
+5. Right-click any row for the shared DSH file menu: insert reference, insert content, copy path, and — for content-search hits — jump to that line in the native preview.
 
 ## Project Structure
 
@@ -100,8 +106,7 @@ dsh-workspace-explorer/
 ├── README.zh.md          # Docs — 中文
 ├── LICENSE               # MIT
 ├── CHANGELOG.md          # Release notes
-├── manifest.json         # Plugin metadata
-├── package.json          # Repo metadata (not an npm package)
+├── package.json          # Manifest: dsh.bundle.patch + dsh.client + engines.dsh
 ├── demo/
 │   ├── index.html        # Interactive mock preview (GitHub Pages)
 │   └── preview.gif       # Demo animation (README)
@@ -136,7 +141,7 @@ dsh-workspace-explorer/
 
 ## Version
 
-Current version **v0.10.0** — all four DSH 0.1.7+ platform features shipped: persisted panel settings, host-side content search, copy/reveal path via `dsh-native-command`, and open-file → native sidebar preview. Settings live in the DSH settings domain and are saved to the current Profile (`cordis.patch.yml`), so they survive restarts and can also be edited from DSH's 设置 → 工作区文件 page.
+Current version **v0.12.0** — aligned with DSH 0.2.2-rc.5 and migrated onto the platform: the panel is a native right-sidebar tab, file access and name search go through `ctx.remote.workspaceFiles`, live refresh uses `workspaceFiles.changes`, row actions are contributed to DSH's shared `file` / `directory` context menus, and panel settings live in the DSH settings domain (saved to the current Profile, editable from DSH 设置 → 工作区文件).
 See [CHANGELOG.md](./CHANGELOG.md) for release notes.
 
 ## Roadmap
@@ -163,11 +168,11 @@ Focused on the two lines that actually matter to the product: the **read path** 
 - [x] **In-panel file editing**: textarea mode with save/discard/cancel; change detection (warns when file modified externally)
 - [x] **Host write route**: `/dsh-we/api/write` with atomic save and size-based change detection
 
-**In progress 🚧 — v0.10.0 (DSH 0.1.7+ platform features)**
+**Delivered ✅ — v0.12.0 (native tab + platform menus)**
 
 - [x] **Persisted panel settings** — Host `Config` (`.volatile()` schema) + client `configForms` binding; all five settings are written to the profile (`cordis.patch.yml`) and survive restarts
 - [x] **Host-side content search** — `/dsh-we/api/search`; the panel filter matches file contents too (file name hits + `file :line` content hits with highlighted snippets)
-- [x] **Reveal / copy path via `dsh-native-command`** — row context menu: copy the absolute path, reveal the file in Finder/Explorer (`/dsh-we/api/native`)
+- [x] **Copy path / reveal** — provided by DSH's shared `file` / `directory` context menus (`ui-open-in-app`); this plugin contributes insert-reference / insert-content / open-at-line on top
 - [x] **Open file → sidebar preview** — row context menu opens the native file preview in the right sidebar (`dsh-resource://file/session/<sessionId>/<path>` → `sidebarRight.openResource`)
 - [x] **Crash isolation (plugin self-protection)** — client `apply` fully wrapped in try/catch + render error boundaries on all mount points; a plugin-internal exception can no longer fail DSH's web boot
 

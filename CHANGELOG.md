@@ -1,5 +1,70 @@
 # Changelog
 
+## [v0.12.0] - 2026-11-28
+
+P2:面板从浮层迁到**原生右侧栏 tab**,行右键菜单迁到**平台 `ctx.contextMenus`**。
+
+### 新功能 Feature
+
+- **原生右侧栏 tab** — 面板不再占用 `shell.overlay` 浮层,而是通过 `ctx.sidebarRightTabs.register({ id, kind, priority: 'extension', title, guide })` 注册成一等 tab 类型,正文以 keyed slot `sidebar.right.pane.tab`(key = 定义 id)挂载。于是白拿平台的停靠/浮出/全屏/分栏、每会话布局持久化、揭示发光、`aria-current`、焦点管理与窄屏布局;会话头部胶囊改为调用 `ctx.sidebarRight.openTab(kind)`(会自动展开侧栏)。浮层实现保留为旧组合兜底,`nativeTabEnabled` 为真时彻底不渲染 / **Native right-sidebar tab** — the panel registers as a first-class tab type through `ctx.sidebarRightTabs.register(...)` with its body in the keyed `sidebar.right.pane.tab` slot, inheriting docking/floating/fullscreen/split, per-session layout persistence, reveal flash, `aria-current`, focus management and narrow-screen layouts; the header pill now calls `ctx.sidebarRight.openTab(kind)`. The overlay stays as a fallback for older compositions and is not rendered when the native tab is available.
+- **平台右键菜单** — 自研 `position:fixed` 下拉菜单整体删除,改为向 `ctx.contextMenus` 注册 `file` / `directory` 两个内置目标类别的贡献(插入引用 / 插入内容 / 跳到该行 / 复制路径),行元素用 `getTriggerProps(target, { onKeyDown })` 绑定。定位、焦点、Escape、方向键、Shift+F10、点外部关闭、失败提示(`failureLabel` + `notify`)全部交给平台;动作图标走 keyed slot `contextMenu.icon`,不引入 `ui-primitives`。因平台菜单本身已经服务内置文件树,同一套动作也会出现在其它插件触发的文件菜单里 / **Platform context menu** — the hand-rolled dropdown is gone; contributions register against the built-in `file` and `directory` target kinds (insert reference / insert content / open at line / copy path) and rows bind with `getTriggerProps`. Positioning, focus, Escape, arrows, Shift+F10, outside-click dismissal and failure feedback are the platform's; icons use the keyed `contextMenu.icon` slot. The same actions now appear in file menus opened by other plugins.
+
+### 移除 Removed
+
+- **`/dsh-we/api/native` 路由与 `@deepseek-ai/dsh-native-command` 依赖** — "在文件管理器中显示"改由 `ui-open-in-app` 走平台 `file`/`directory` 菜单提供,插件不再自行执行原生命令,少一个依赖、少一条可被调用的宿主能力 / **Native-reveal route and dependency removed** — reveal is provided by `ui-open-in-app` through the platform menu.
+- **自研右键菜单样式与状态** — `.dshwe-ctx*` 样式、`ctxMenu` 状态、`nativeFm` 探测、5 个不再使用的 i18n 键 / custom menu styles, state, desktop probing and five dead locale keys.
+
+### 说明 Notes
+
+- 原生 tab 需要 `sidebarRightTabs`(DSH 0.2.2+),平台菜单需要 `ui-context-menu`(0.2.2-alpha.3+),两者都在 `engines.dsh: ">=0.2.2-rc.1 <0.3.0-0"` 覆盖范围内,并已加入 `dsh.client.inject`;缺失时降级为浮层 + 浏览器原生菜单。
+- 同一份 `Panel` 同时服务 tab 与浮层两种形态,拖拽桥(`useDragBridge`)抽到 `OverlaySurface` 里:**只有对应形态真正挂载时才安装 document 级监听**,不会重复接管同一次投放。
+- tab 形态的样式用 `.dshwe-panel.dshwe-panel-tab`(复合选择器)覆盖浮层定位,避免与基础规则的书写顺序纠缠。
+- `openTab` 抛错(侧栏服务尚未挂上会话面)时自动降级回浮层,不会出现「点了没反应」。
+- 新增 `test/wiring.test.ts`:用假 Cordis Context 驱动客户端 `apply()`,断言 tab 定义/正文/图标注册形状、`file`+`directory` 两类菜单贡献及其动作集合、其余挂载点仍存在,以及缺少新服务时不会抛错。
+
+### 测试 Tests
+
+- 129 个用例 / 8 个文件(新增 5 个 P2 接线用例)/ 129 cases across 8 files (5 new P2 wiring cases).
+
+## [v0.11.0] - 2026-11-28
+
+适配 DSH 0.2.2-rc.5,并把文件访问迁到平台官方工作区文件服务。
+
+### 兼容与适配 Compatibility
+
+- **`dynamic/` 保持旧行为** — 目录里的零构建粘贴版(`dynamic/host.js` + `dynamic/client.js`)仍是 0.2.0 时代的实现,不享受本次的门禁与平台迁移;它只作为「无构建实验」兜底,正式安装请走 npm 包 / **`dynamic/` is unchanged** — the zero-build paste variant stays on the 0.2.0-era implementation; the npm package is the supported path.
+
+- **清单迁移到 `package.json`** — DSH 0.2.2 起 `dsh.plugin.json`、`manifest.json` 与 `package.json` 的 `dsh.plugin` 字段都不再有任何消费者(已全仓检索确认),原来的 `engines.dsh: ">=0.2.0"` 因此从未生效。现改为在 `package.json` 声明 `engines.dsh: ">=0.2.2-rc.1 <0.3.0-0"`(安装兼容性判定优先读它),删除两个历史清单文件 / **Manifest moved into `package.json`** — since DSH 0.2.2 nothing reads `dsh.plugin.json`, `manifest.json` or the `dsh.plugin` field (verified across the whole install), so the old `engines.dsh` never took effect. `engines.dsh: ">=0.2.2-rc.1 <0.3.0-0"` now lives in `package.json`, and both legacy manifests are gone.
+- **依赖区间对齐 rc.5** — 原 `^0.2.0-rc.2` 按 semver 预发布规则**无法匹配** `0.2.2-rc.5`(实测 `satisfies` 为 false),`@deepseek-ai/cordis: ~4.0.4` 也不匹配实际的 4.1.0;全部升到 `0.2.2-rc.5` / `~4.1.0`,并移除已下线的 `@deepseek-ai/dsh-invariants` / `dsh-client-ui-slots` 依赖 / **Dependency ranges aligned to rc.5** — `^0.2.0-rc.2` could never resolve `0.2.2-rc.5` (semver prerelease rule; verified), and `~4.0.4` does not match the shipped cordis 4.1.0.
+- **`dsh.client.inject` 修正** — `slots` 服务在 rc.5 由 `@deepseek-ai/dsh-client-ui-renderer` 提供(`super(ctx, 'slots')`),`@deepseek-ai/dsh-client-ui-slots` 已不是客户端行;改为声明真实依赖行:renderer / layout / sidebar / settings / sidebar-right / api-workspace-files 等 / **`dsh.client.inject` corrected** — the `slots` service now comes from `dsh-client-ui-renderer`; the inject list names the real client rows.
+- **macOS 窗口拖拽区(`0.2.2-rc.1` 破坏性变更)** — rc.5 起只对 `[data-window-drag]` 行内部的控件自动 `no-drag`,覆盖窗口顶带的浮层必须自己声明。面板、弹窗与控件菜单均加 `data-window-drag-exclude`,避免顶部 48px 的点击变成拖动窗口 / **macOS window drag regions** — custom overlays covering the window top band must declare `data-window-drag-exclude`.
+
+### 安全 Security
+
+- **自建路由加请求门禁** — `/dsh-we/api/*` 是裸 `webServer` handler,不经过平台 Peer / `remoteAccess` 授权。现在只接受 `POST` + `content-type: application/json`(+ `Origin` 存在时必须是回环地址),跨站「简单请求」在读取 body 前即被 415 拒绝,封堵 CSRF / **Request gates on the legacy routes** — POST + JSON only, loopback-only Origin when present; cross-site simple requests are refused before the body is read.
+- **工作区根白名单** — 根目录参数先做路径折叠(`..`/`.`/重复分隔符)再与宿主 `ctx.workspaceRegistry` 的登记目录比对,`/ws/../etc` 之类不再以字符串前缀通过;登记表存在时所有路径路由只接受工作区内路径,写入上限 8 MB / **Workspace-root allowlist** — the root is normalized before comparison against `ctx.workspaceRegistry`, so traversal prefixes no longer pass; path routes accept registered workspaces (and descendants) only; writes cap at 8 MB.
+- **符号链接逃逸复核** — 白名单只比较请求里的字符串根,`<工作区>/link -> /etc` 仍会把读写带到工作区外;所有路径路由在落地前再按 `realpath` 复核(目标不存在时用最近的已存在祖先),写入额外拒绝目标本身是符号链接 / **Symlink containment** — every path route re-checks containment through `realpath` before touching the filesystem, and writes refuse a symlink target.
+- **非回环部署不再被误伤** — 请求门禁原先只认回环 `Origin`;`dsh-host-webserver` 允许绑定具体网卡地址(局域网部署),这些页面自身就是非回环 origin。现在同时接受由 `ctx.webServer.getOrigin()` 推出的配置 origin(仍不信任 `Host` 头,防 DNS rebinding)/ **LAN deployments keep working** — the gate also accepts the configured `getOrigin()`, never the raw `Host` header.
+- **路由可重复挂载** — 每条路由经 `ctx.effect` 注册并拿到 disposer,插件热重载不再因 `duplicate exact route` 激活失败 / **Routes unregister on reload** — each route registers through `ctx.effect`, so HMR/re-apply no longer trips `duplicate exact route`.
+
+### 新功能 Feature
+
+- **接入平台工作区文件服务** — 目录列举、分页读、二进制判定、按名搜索改为优先走官方 `ctx.remote.workspaceFiles`(`list` / `read` / `search`),根目录由会话工作区决定、受平台沙箱与权限约束、支持取消;旧 JSON 路由仅作为旧版 DSH 的回退(装配性失败才回退,权限/越界/超限等业务拒绝如实展示) / **Uses the platform workspace-files Remote** — `list` / `read` / `search` go through `ctx.remote.workspaceFiles` first (Session-bound, sandbox-aware, cancellable); legacy routes are a fallback for older hosts, and policy refusals are surfaced instead of bypassed.
+- **目录与预览实时刷新** — 展开中的目录各自订阅 `workspaceFiles.changes`,失效时防抖重载该层;预览中的文件被外部改动时自动重读当前页(编辑态且已修改时不打扰) / **Live refresh** — expanded directories watch `workspaceFiles.changes`; the open preview reloads its page when the file changes outside (skipped while an edit is dirty).
+- **内容命中跳到行** — 搜索结果的 `:line` 徽标可点击,按平台约定 `openResource(address, { params: { line } })` 在右侧栏原生预览中定位到该行 / **Jump to a hit line** — the `:line` chip opens the native sidebar preview at that line via `params.line`.
+- **按名搜索改用宿主 ripgrep** — 平台面下文件名/路径搜索走 `workspaceFiles.search`(隐藏项与噪声目录按设置映射为 `includeHidden` / `excludedPaths`),不再递归爬整棵树;`respectGitignore: false` 与目录树保持一致(树会显示被 gitignore 忽略的文件,搜索也必须能找到);宿主 ripgrep 不可用时回退整树列举,避免「搜不到但文件明明在」 / **Name search via host ripgrep** — hidden/noise dirs map to `includeHidden` / `excludedPaths`; `respectGitignore: false` keeps search consistent with the tree, and a missing ripgrep falls back to the tree crawl.
+- **编辑失败有反馈** — 全文读取被拒(超限/读不到)时不再「点了编辑没反应」,而是提示无法进入编辑 / **Edit refusal is explained** — a refused whole read now shows a message instead of silently doing nothing.
+- **搜索可见性与目录树一致** — 文件名搜索始终排除噪声目录、始终包含隐藏文件(树本身显示点文件、宿主内容搜索也始终跳过噪声目录) / **Search visibility matches the tree** — name search always excludes noise dirs and always includes hidden files.
+- **全文读取拒绝半份内容** — `readWholeText` 原先在任何失败时都回退旧通道,而旧 `peek?whole=1` 只在 ≤32KB 返回全文、否则返回**一页**;编辑模式会把一页当成全文写回,导致 32KB–4MB 文件被截断。现在平台失败按码区分:只有装配性失败才回退,且旧通道结果必须 `hasMore !== true` 且行数吻合才接受(顺带修掉了一个既有缺陷)/ **Whole-file reads never accept a partial file** — the legacy fallback is used only for assembly failures, and its result must be provably complete, fixing a silent truncation on save for 32 KB–4 MB files.
+- **命名空间服务注入** — 平台面改为 `ctx.inject(['remote', 'remote.workspaceFiles'], ...)`:rc.5 每个 Remote 命名空间是独立 Cordis 服务(由 `dsh-api-remotes` 在父 `remote` 就绪后异步 `$mount`),只注入命名空间会让回调里读 `scope.remote` 直接抛错,只注入父服务又会撞竞态、永不重试;两个名字都注入才既能读到父面、又能等到命名空间挂载(与官方 `ui-sidebar-files` / `api-workspace-files` 的写法一致)/ **Namespace-service injection** — injecting both `remote` and `remote.workspaceFiles` is required: the namespace is an independently mounted Cordis service, and either name alone fails (throw, or a race that never retries).
+- **符号链接文件仍可预览** — 平台 `read` 拒绝末端符号链接,`workspace-file/not-regular-file` 归入可回退失败;Host 旧通道落地前有 `realpath` 包含性复核,所以工作区内的链接文件照常预览,指向工作区外的照样被拒 / **Symlinked files stay previewable** — the platform refuses end symlinks, so that code falls back to the legacy route, which re-checks containment through `realpath`.
+- **工作区根未知时不用平台面** — 会话 cwd 尚未就绪(`activeCwd === null`)时 `platformScope()` 一律回退旧通道:`search` 没有路径参数,根目录不确定就可能返回「别的工作区」的结果 / **No platform calls while the root is unknown** — avoids `search` answering from the wrong workspace during session warm-up.
+- **监听器有界** — 实时刷新最多同时监听 24 个目录,并按绝对路径增量增删(展开/收起不再整批重建);流断开按 250ms/1s/3s 退避重连 3 次 / **Bounded watchers** — at most 24 directory streams, maintained incrementally, with 3 backoff reconnects.
+
+### 测试 Tests
+
+- 新增 `test/platform.test.ts`(条目/分页映射、UTF-8 字节预算、失败分类,以及用假 face 校验分页/整读/搜索的**回退决策**)、`test/security.test.ts`(方法/Origin/content-type/sec-fetch-site 门禁、根路径折叠、白名单边界、realpath 符号链接逃逸)与 `test/routes.test.ts`(**遍历整张路由表**断言每条路由都过门禁,并逐条探测「接受根目录的路由是否真有根门禁」,外加 `apply` 注册/清理/重挂载),共 128 个用例、8 个文件 / 128 cases across 8 files, including whole-table route gate probes and an apply/reload registration test, so a future ungated route or a broken disposer fails the suite.
+
 ## [v0.10.0] - 2026-10-12
 
 ### 新功能 Feature

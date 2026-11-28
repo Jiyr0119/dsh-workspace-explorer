@@ -40,10 +40,11 @@
 
 ## 功能特性
 
-- 📂 **动画弹窗** — 会话头部右侧(与 session log 同排)的**「工作区文件」胶囊按钮**(功能名称 + 文件夹图标,与 DSH 原生 **Session log** 下载按钮同款样式)点击后,弹出一个带淡入/缩放动画的浮动面板;弹窗位置实时测量,**位于会话头部与输入框之间**(聊天区右侧),绝不会盖住输入框
+- 🗂 **原生右侧栏 tab** — 会话头部右侧(与 session log 同排)的**「工作区文件」胶囊按钮**点击后,通过 `ctx.sidebarRight.openTab(kind)` 在右侧栏打开本插件的**一等 tab**:可停靠、浮出、全屏、分栏,布局按会话持久化,并继承平台的揭示发光、`aria-current`、焦点管理与窄屏布局(旧组合自动退回浮层)
 - 🗂 **顶部 Tab 栏** — 弹窗顶部点击「文件 / 设置」切换页面;设置页实时调节行为(隐藏噪声目录、显示大小、引用格式、预览行数、面板宽度),并同步进 DSH 设置 → 工作区文件
 - 🗂 **懒加载展开** — 目录按需加载,自动隐藏 `node_modules` / `.git` / `dist` / `__pycache__` 等噪声目录
 - 🎨 **文件类型图标** — 按扩展名着色的实心文档徽标(TS / JS / Python / JSON / Markdown / 图片 / 配置 / 脚本等),目录为琥珀色文件夹、展开态高亮
+- 🖱 **平台右键菜单** — 行右键不再是自绘菜单,而是注册进 DSH 共享的 `file` / `directory` 菜单(插入引用 / 插入内容 / 跳到该行 / 复制路径);定位、焦点、Escape、方向键、Shift+F10、点外部关闭与失败提示都由平台负责,同一套动作也会出现在其它插件的文件菜单里
 - 🖱 **点击插入** — 点击文件行,在输入框末尾追加 `[file: 相对路径]` 引用,发送后模型会用 `read` 读取真实内容
 - 🖱 **拖拽插入** — 文件拖到输入框内任意位置在光标处插入(带全屏虚线提示),拖到其他位置则追加到末尾;**目录也可拖拽**,松开即插入限层数的紧凑目录树文本
 - 🖱 **多选批量插入** — Shift / ⌘ 点击多选,一键批量插入(文件 → 引用,目录 → 目录树)
@@ -59,7 +60,7 @@
 ### 安装与使用
 
 **方式一 · 原生安装(`dsh plugin add` / 商店)— 推荐**
-一条命令装好完整插件,无需构建、无需改任何配置。npm 包同时提供原生 Host 半区(`lib/index.js`,webServer JSON 路由,含 `/dsh-we/api/config`)和浏览器 bundle(`lib/client.js` 经 `dsh.plugin.json`)。
+一条命令装好完整插件,无需构建、无需改任何配置。npm 包同时提供原生 Host 半区(`lib/index.js`:webServer JSON 路由 + 工作区根白名单)和浏览器 bundle(`lib/client.js`,由 `package.json` 的 `dsh.client` 与 `dsh.bundle.patch` 声明)。
 
 ```bash
 dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
@@ -100,7 +101,7 @@ dsh-workspace-explorer/
 ├── README.zh.md          # 文档 — 中文
 ├── LICENSE               # MIT
 ├── CHANGELOG.md          # 变更记录
-├── manifest.json         # 插件元信息
+├── package.json          # 清单:dsh.bundle.patch + dsh.client + engines.dsh
 ├── package.json          # 仓库元信息(非 npm 包)
 ├── demo/
 │   ├── index.html        # 交互式模拟预览(GitHub Pages)
@@ -131,7 +132,7 @@ dsh-workspace-explorer/
 
 ## 版本
 
-当前版本 **v0.10.0** — DSH 0.1.7+ 四项平台能力全部完成:面板设置持久化、宿主侧内容搜索、复制/在文件管理器中显示、打开文件 → 侧栏原生预览。设置写入 DSH settings 域并保存到当前 Profile(`cordis.patch.yml`),重启后依然生效,也可在 DSH 设置页「工作区文件」中直接编辑。
+当前版本 **v0.12.0** — 已对齐 DSH 0.2.2-rc.5 并迁到平台能力:面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域(保存到当前 Profile,可在 DSH 设置页「工作区文件」直接编辑)。
 变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## Roadmap
@@ -156,11 +157,11 @@ dsh-workspace-explorer/
 - [x] **面板内文件编辑**:textarea 编辑态 + 保存/放弃/取消、外部修改检测 + `/dsh-we/api/write` 原子保存;从这里起插件不再是只读工具,属于刻意的重新定位
 - [x] **分屏预览面板**:340px 面板滑入,文件树保持可见
 
-**进行中 🚧 — v0.10.0(DSH 0.1.7+ 平台能力)**
+**已完成 ✅ — v0.12.0(原生 tab + 平台菜单)**
 
 - [x] **面板设置持久化** — Host 导出 `Config`(`.volatile()` schema)+ 客户端 `configForms` 绑定;五项设置写入 Profile(`cordis.patch.yml`),重启后保留
 - [x] **宿主侧内容搜索** — `/dsh-we/api/search`;面板过滤同时匹配文件内容(文件名命中 + `文件 :行号` 内容命中,命中片段高亮)
-- [x] **复制路径 / 在文件管理器中显示** — 行右键菜单:复制绝对路径;经 `/dsh-we/api/native` 调 `dsh-native-command` 在访达/资源管理器中显示
+- [x] **复制路径 / 在文件管理器中显示** — 由 DSH 共享的 `file` / `directory` 右键菜单(`ui-open-in-app`)提供,本插件在其上追加「插入引用 / 插入内容 / 跳到该行」
 - [x] **打开文件 → 侧栏预览** — 行右键菜单在右侧栏打开原生文件预览(`dsh-resource://file/session/<sessionId>/<path>` → `sidebarRight.openResource`)
 - [x] **崩溃隔离(插件自保护)** — 客户端 `apply` 整体 try/catch + 四个挂载点渲染错误边界;插件内部异常不再可能让 DSH web boot 失败
 

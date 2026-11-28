@@ -10,8 +10,19 @@ import { Component, useCallback, useEffect, useRef, useState } from 'react'
 import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import styles from './panel.module.css'
 import { basename, extOf, fmtSize, formatTreeBlock } from './format'
+import {
+  isInsideRoot, isNotTextCode, normalizeRoot, remoteList, remotePage, remoteSearchNames, remoteWatch, remoteWholeText,
+  setWorkspaceFilesFace, shouldFallbackToLegacy, workspaceFilesFace,
+} from './platform'
+import type { PlatformFailure, WorkspaceFilesFace } from './platform'
 
 const MARKER = 'application/x-dsh-ws-file'
+/** 实时刷新最多同时监听的目录数(超出部分仍可手动刷新,避免一次开几十条流)。 */
+const MAX_DIR_WATCHES = 24
+/** 原生右侧栏 tab 的实现 id:必须是唯一值,同时是 body 注册的 key(用包名是官方惯例)。 */
+const TAB_ID = '@jiyr0119/dsh-workspace-explorer'
+/** tab 类型:页面类型(不认领资源地址),由 `ctx.sidebarRight.openTab(kind)` 打开。 */
+const TAB_KIND = 'workspace-explorer'
 const C = (k: string): string => styles[k] ?? k
 
 // ---------- 与 Host 的 JSON RPC(fetch 版 host.call) ----------
@@ -39,10 +50,10 @@ const DICTS: Record<string, Record<string, string>> = {
     'btn.content.tip': '把文件内容插入输入框', 'btn.content.no': '文件过大或二进制,无法内联',
     'sidebar.tooltip': '工作区文件', 'sidebar.label': '文件', refresh: '刷新', close: '关闭',
     'close.preview': '关闭预览', 'row.tip': '点击或拖拽到输入框', 'preview.tip': '预览 (P)',
-    'row.menu.copy': '复制路径', 'row.menu.reveal': '在文件管理器中显示',
-    'row.menu.reveal.finder': '在访达中显示', 'row.menu.reveal.explorer': '在资源管理器中显示',
-    'row.menu.sidebarPreview': '在侧栏预览',
-    'path.copied': '已复制路径', 'reveal.fail': '无法在文件管理器中显示: ', 'copy.fail': '复制失败: ',
+    'row.menu.copy': '复制路径', 'row.jump': '在侧栏跳到该行',
+    'menu.insertRef': '插入文件引用', 'menu.insertContent': '插入文件内容',
+    'menu.insertFail': '插入失败:输入框不可用', 'menu.insertContentFail': '插入内容失败:文件过大或读取失败',
+    'path.copied': '已复制路径', 'copy.fail': '复制失败: ',
     'preview.fail': '无法预览: ', 'preview.noSession': '无法预览: 当前没有活动会话', 'preview.unavailable': '无法预览: 右侧栏不可用',
     'insert.tip': '插入引用', 'drop.hint': '松开以插入文件引用到输入框', 'drop.hint.dir': '松开以插入目录树',
     'add.ws': '添加工作区', 'dir.tree.fail': '目录树生成失败: ',
@@ -51,8 +62,10 @@ const DICTS: Record<string, Record<string, string>> = {
     'edit': '编辑', 'edit.save': '保存', 'edit.discard': '放弃', 'edit.cancel': '取消',
     'edit.dirty': '已修改', 'edit.saving': '保存中…', 'edit.save.fail': '保存失败: ',
     'edit.save.ok': '已保存', 'edit.confirm.discard': '放弃修改？', 'edit.readonly': '只读文件',
+    'edit.too.large': '无法进入编辑:文件过大或读不到全文',
     'edit.preview.tip': '预览 / 编辑 (P)',
     'tab.files': '文件', 'tab.settings': '设置',
+    'guide.title': '工作区文件', 'guide.description': '浏览工作区目录树、搜索内容并插入文件引用',
     'settings.title': '面板设置', 'settings.general': '通用',
     'settings.hideNoise': '隐藏噪声目录', 'settings.hideNoise.desc': '.git · node_modules · dist 等',
     'settings.showSize': '显示文件大小',
@@ -77,10 +90,10 @@ const DICTS: Record<string, Record<string, string>> = {
     'btn.content.tip': 'Insert the file content into the composer', 'btn.content.no': 'Too large or binary — cannot inline',
     'sidebar.tooltip': 'Workspace Files', 'sidebar.label': 'Files', refresh: 'Refresh', close: 'Close',
     'close.preview': 'Close preview', 'row.tip': 'click or drag to the composer', 'preview.tip': 'Preview (P)',
-    'row.menu.copy': 'Copy path', 'row.menu.reveal': 'Reveal in file manager',
-    'row.menu.reveal.finder': 'Reveal in Finder', 'row.menu.reveal.explorer': 'Reveal in Explorer',
-    'row.menu.sidebarPreview': 'Preview in sidebar',
-    'path.copied': 'Path copied', 'reveal.fail': 'Cannot reveal in file manager: ', 'copy.fail': 'Copy failed: ',
+    'row.menu.copy': 'Copy path', 'row.jump': 'Open at this line in the sidebar',
+    'menu.insertRef': 'Insert file reference', 'menu.insertContent': 'Insert file content',
+    'menu.insertFail': 'Insert failed: composer unavailable', 'menu.insertContentFail': 'Insert failed: file too large or unreadable',
+    'path.copied': 'Path copied', 'copy.fail': 'Copy failed: ',
     'preview.fail': 'Cannot preview: ', 'preview.noSession': 'Cannot preview: no active session', 'preview.unavailable': 'Cannot preview: right sidebar unavailable',
     'insert.tip': 'Insert reference', 'drop.hint': 'Release to insert the file reference into the composer', 'drop.hint.dir': 'Release to insert the folder tree',
     'add.ws': 'Add workspace', 'dir.tree.fail': 'Folder tree failed: ',
@@ -89,8 +102,10 @@ const DICTS: Record<string, Record<string, string>> = {
     'edit': 'Edit', 'edit.save': 'Save', 'edit.discard': 'Discard', 'edit.cancel': 'Cancel',
     'edit.dirty': 'Modified', 'edit.saving': 'Saving…', 'edit.save.fail': 'Save failed: ',
     'edit.save.ok': 'Saved', 'edit.confirm.discard': 'Discard changes?', 'edit.readonly': 'Read-only',
+    'edit.too.large': 'Cannot edit: the file is too large or its full content is unavailable',
     'edit.preview.tip': 'Preview / Edit (P)',
     'tab.files': 'Files', 'tab.settings': 'Settings',
+    'guide.title': 'Workspace files', 'guide.description': 'Browse the workspace tree, search contents and insert file references',
     'settings.title': 'Panel settings', 'settings.general': 'General',
     'settings.hideNoise': 'Hide noise dirs', 'settings.hideNoise.desc': '.git · node_modules · dist …',
     'settings.showSize': 'Show file sizes',
@@ -161,8 +176,24 @@ let sessionsList: SessionListLike | null = null
 /** 当前会话 id 读取器(uiSession.adapter.current 的 StandardSourceBinding.key)。 */
 let readCurrentSessionId: (() => string | undefined) | null = null
 /** 右侧栏导航面(ctx.sidebarRight,reflect 提供;旧版/未安装则 null → 隐藏预览菜单项)。 */
-interface SidebarRightLike { openResource(address: string, options?: unknown): void }
+interface SidebarRightLike {
+  openResource(address: string, options?: unknown): void
+  openTab?(kind: string, options?: unknown): void
+}
 let sidebarRightSvc: SidebarRightLike | null = null
+/** 原生右侧栏 tab 是否已注册(DSH 0.2.2+):是则面板走 tab,浮层只作为旧版兜底。 */
+let nativeTabEnabled = false
+/** openTab 失败过一次时强制走浮层(原生 tab 不可用的临时降级)。 */
+let overlayForced = false
+const nativeTabListeners = new Set<() => void>()
+const setNativeTabEnabled = (v: boolean): void => {
+  if (nativeTabEnabled === v) return
+  nativeTabEnabled = v
+  nativeTabListeners.forEach((fn) => fn())
+}
+const subscribeNativeTab = (fn: () => void): (() => void) => { nativeTabListeners.add(fn); return () => { nativeTabListeners.delete(fn) } }
+/** 面板是否走原生 tab(注册成功且没有被迫降级)。 */
+const useNativeTab = (): boolean => nativeTabEnabled && !overlayForced
 /** 构造文件资源地址(镜像 DSH 的 fileAddressFor/sessionFileAddress 编码约定)。 */
 const FILE_ADDRESS_PREFIX = 'dsh-resource://file/'
 const encodeSeg = (s: string): string => encodeURIComponent(s).replace(/%3A/gi, ':')
@@ -217,8 +248,6 @@ interface ConfigResult { ok: boolean; ignore?: string[]; max?: number; peekMaxLi
 /** 宿主内容搜索命中(/dsh-we/api/search)。 */
 interface SearchHit { rel: string; name: string; line: number; text: string; start: number; end: number }
 interface SearchResult { ok: boolean; error?: string; hits?: SearchHit[]; scanned?: number; truncated?: boolean }
-/** 原生文件管理器能力/结果(/dsh-we/api/native)。 */
-interface NativeStatusResult { ok: boolean; fileManager?: string | null; error?: string }
 
 // ---------- 面板配置(默认内存级;DSH 0.1.7+ 存在 settings 域时持久化到 Profile) ----------
 // 持久化机制:Host 入口导出 Config(字段 .volatile()),DSH settings 域把它投影为可热编辑表单;
@@ -373,6 +402,26 @@ const subscribeOpen = (fn: (v: boolean) => void): (() => void) => { openListener
 const toggleDrawer = (): void => { setOpen(!getOpen()) }
 // 关闭弹窗
 const closeDrawer = (): void => { setOpen(false) }
+/**
+ * 入口:原生 tab 可用时打开右侧栏的「工作区文件」tab(获得停靠/浮出/全屏/分栏),
+ * 旧版 DSH 没有该能力时退回浮层面板。
+ */
+const openPanel = (): void => {
+  if (useNativeTab() && typeof sidebarRightSvc?.openTab === 'function') {
+    try {
+      sidebarRightSvc.openTab(TAB_KIND)
+      return
+    } catch (err) {
+      // 侧栏服务还没挂上会话面(例如刚恢复会话):这次起改用浮层,避免点了没反应
+      console.warn('[dsh-workspace-explorer] openTab failed, using the overlay:', String((err as Error)?.message ?? err))
+      if (!overlayForced) {
+        overlayForced = true
+        nativeTabListeners.forEach((fn) => fn())
+      }
+    }
+  }
+  toggleDrawer()
+}
 
 // 动态测量弹窗区域:顶部 = 会话 header 底部,底部 = 输入框(composer)顶部
 // 即"对话框上方、顶部下方"这段区域,窗口/header/composer 变化时实时更新
@@ -426,6 +475,28 @@ function getEffectiveRoot(): string | null {
   return activeWorkspaceRoot ?? sessionsCwdRoot
 }
 
+/**
+ * 平台工作区文件面是否可用于该根目录。
+ *
+ * 只有「面板根 === 当前会话工作区」时才走官方 Remote:`list`/`search` 以会话
+ * 工作区为界,浏览别的工作区必须继续用旧路由通道。返回 null 表示回退。
+ */
+function platformScope(
+  root: string | null,
+  explicitSessionId?: string | null,
+  explicitCwd?: string | null,
+): { sessionId: string; root: string } | null {
+  if (root === null || workspaceFilesFace() === null) return null
+  const sessionId = explicitSessionId ?? readCurrentSessionId?.()
+  if (sessionId === undefined || sessionId === null) return null
+  // 会话 cwd 未知时一律不用平台面:平台 list/search 以会话工作区为界,
+  // 根目录不确定就可能返回「别的工作区」的结果(尤其是没有 path 参数的 search)。
+  const cwd = explicitCwd === undefined ? activeCwd : explicitCwd
+  if (cwd === null) return null
+  if (normalizeRoot(root) !== normalizeRoot(cwd)) return null
+  return { sessionId, root }
+}
+
 /** 文件列表缓存:root → files */
 let fileCacheRoot: string | null = null
 let fileCache: FlatFile[] = []
@@ -457,13 +528,47 @@ async function fetchAllFiles(root: string): Promise<FlatFile[]> {
 
 function invalidateFileCache(): void { fileCacheRoot = null; fileCache = [] }
 
+/** 目标路径 → @引用文本:相对/绝对按设置,且只在根 === 会话 cwd 时用相对路径。 */
+function refTextFor(path: string, kind: 'file' | 'directory'): string {
+  const root = getEffectiveRoot()
+  const useRel = cfg.refStyle === 'relative'
+    && root !== null
+    && activeCwd !== null
+    && normalizeRoot(root) === normalizeRoot(activeCwd)
+    && isInsideRoot(root, path)
+  const ref = useRel && root !== null ? path.slice(normalizeRoot(root).length + 1) : path
+  return kind === 'directory' ? `@${ref}/` : `@${ref}`
+}
+
+/**
+ * 右键菜单里的「插入内容」:读整个文件。
+ * 平台面优先;只有装配性失败才回退旧通道,且旧通道必须证明是全文(否则抛错让菜单显示失败)。
+ */
+async function readWholeForMenu(sessionId: string, path: string, maxBytes: number): Promise<string> {
+  if (workspaceFilesFace() !== null) {
+    const result = await remoteWholeText(sessionId, path, maxBytes)
+    if (result.ok) return result.text
+    if (!shouldFallbackToLegacy(result.code)) throw new Error(result.error)
+  }
+  const root = getEffectiveRoot()
+  if (root === null || !isInsideRoot(root, path)) throw new Error('no-workspace')
+  const rel = path.slice(normalizeRoot(root).length + 1)
+  const legacy = await api<PeekResult>('peek', { root, rel, whole: true })
+  if (!legacy.ok || legacy.content == null) throw new Error(legacy.error ?? 'read-failed')
+  if (legacy.hasMore === true) throw new Error('too-large')
+  return legacy.content
+}
+
 // ---------- 会话头部工具区按钮(与 session log 同排:功能名称 + 图标胶囊) ----------
 function HeaderAction() {
   const [on, setOn] = useState(getOpen())
+  const [native, setNative] = useState(useNativeTab())
   useEffect(() => subscribeOpen(setOn), [])
+  useEffect(() => subscribeNativeTab(() => setNative(useNativeTab())), [])
+  const active = !native && on
   return (
-    <button type="button" className={C('dshwe-hicon') + (on ? ` ${C('dshwe-hicon-on')}` : '')}
-      onClick={toggleDrawer} title={tr('drawer.tip')} aria-label={tr('drawer.open')}>
+    <button type="button" className={C('dshwe-hicon') + (active ? ` ${C('dshwe-hicon-on')}` : '')}
+      onClick={openPanel} title={tr('drawer.tip')} aria-label={tr('drawer.open')}>
       <span>{tr('drawer.label')}</span>
       <svg viewBox="0 0 16 16" width={13} height={13} aria-hidden="true">
         <path d={FOLDER_D} fill="currentColor" />
@@ -564,17 +669,30 @@ function SettingsView() {
 
 // ---------- 右侧面板(顶部 Tab:文件 / 设置) ----------
 function Panel(props: {
-  useWorkspaces: (s: unknown) => unknown
-  useSessions: (s: unknown) => unknown
+  useWorkspaces: (selector: (s: unknown) => unknown) => unknown
+  useSessions: (selector: (s: unknown) => unknown) => unknown
   onDraggingChange: (v: 'file' | 'dir' | null) => void
+  /** 平台菜单绑定(GlobalStandardProps 注入;旧组合没有则退化为无右键菜单)。 */
+  useContextMenu?: UseContextMenuLike
+  /** 原生 tab 形态:铺满侧栏内容区,不画浮层的关闭按钮/宽度动画。 */
+  variant?: 'tab' | 'popup'
+  /** 该 tab 所属 Session(由 session 作用域 slot 给出,比 uiSession 快照更准)。 */
+  sessionId?: string
 }) {
+  const variant = props.variant ?? 'popup'
+  const sessionId = props.sessionId ?? readCurrentSessionId?.()
+  // 平台菜单绑定只取一次(它是普通闭包,不是 React hook;放在这里也符合 hooks 规则)
+  const menuBindings = props.useContextMenu?.()
   const wsState = props.useWorkspaces((s: unknown) => s) as { items?: Array<{ workspaceId: string; path: string; title: string }>; recentWorkspaceId?: string; state?: string }
   // 0.2.0 起 useSessions 快照已无 current 字段:保留订阅用于会话列表变化时重渲染,
-  // 当前会话的 cwd 由 apply() 写入 activeCwd 并在这里订阅。
-  props.useSessions((s: unknown) => s)
+  // 当前会话的 cwd 由 apply() 写入 activeCwd,tab 形态则直接取该 Session 的 cwd。
+  const sessionCwd = props.useSessions(
+    (s: unknown) => (s as { byId?: Record<string, { cwd?: string | null }> }).byId?.[sessionId as string]?.cwd ?? null,
+  ) as string | null | undefined
   const workspaces = wsState.items ?? []
   const [cwd, setCwd] = useState<string | undefined>(activeCwd ?? undefined)
   useEffect(() => subscribeCwd((c) => setCwd(c ?? undefined)), [])
+  const effectiveCwd = (sessionCwd ?? cwd ?? null) as string | null
 
   const [root, setRoot] = useState<string | null>(null)
   const [dirs, setDirs] = useState<Record<string, { loading: boolean; error: string | null; entries: WsEntry[]; truncated: boolean }>>({})
@@ -587,67 +705,22 @@ function Panel(props: {
   const [c, setC] = useState(getCfg())
   useEffect(() => subscribeCfg(setC), [])
 
-  // 行右键菜单(复制路径 / 在文件管理器中显示);宿主无桌面时 reveal 项隐藏
-  const [ctxMenu, setCtxMenu] = useState<{ entry: WsEntry; x: number; y: number } | null>(null)
+  // 行内提示(插入失败、剪贴板失败等);右键菜单已交给平台 `ctx.contextMenus`
   const [flash, setFlash] = useState('')
-  const [nativeFm, setNativeFm] = useState<string | null | undefined>(undefined)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => {
-    api<NativeStatusResult>('native', { action: 'status' })
-      .then((r) => setNativeFm(r.ok ? (r.fileManager ?? null) : null))
-      .catch(() => setNativeFm(null))
-  }, [])
-  useEffect(() => {
-    const close = (): void => setCtxMenu(null)
-    const onKey = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') setCtxMenu(null) }
-    window.addEventListener('click', close)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('click', close)
-      window.removeEventListener('keydown', onKey)
-      if (flashTimer.current !== null) clearTimeout(flashTimer.current)
-    }
-  }, [])
   const showFlash = (msg: string): void => {
     setFlash(msg)
     if (flashTimer.current !== null) clearTimeout(flashTimer.current)
     flashTimer.current = setTimeout(() => setFlash(''), 2000)
   }
-  const openCtxMenu = (ev: React.MouseEvent, entry: WsEntry): void => {
-    ev.preventDefault()
-    ev.stopPropagation()
-    const x = Math.max(4, Math.min(ev.clientX, window.innerWidth - 230))
-    const y = Math.max(4, Math.min(ev.clientY, window.innerHeight - 96))
-    setCtxMenu({ entry, x, y })
-  }
-  const copyPath = (ev: React.MouseEvent): void => {
-    ev.stopPropagation()
-    const entry = ctxMenu?.entry
-    setCtxMenu(null)
-    if (!entry) return
-    navigator.clipboard.writeText(entry.path)
-      .then(() => showFlash(tr('path.copied')))
-      .catch((err: unknown) => showFlash(tr('copy.fail') + String((err as Error)?.message ?? err)))
-  }
-  const revealEntry = (ev: React.MouseEvent): void => {
-    ev.stopPropagation()
-    const entry = ctxMenu?.entry
-    setCtxMenu(null)
-    if (!entry || root === null) return
-    api<NativeStatusResult>('native', { action: 'reveal', root, rel: entry.rel })
-      .then((r) => { if (!r.ok) showFlash(tr('reveal.fail') + (r.error ?? '')) })
-      .catch((err: unknown) => showFlash(tr('reveal.fail') + String((err as Error)?.message ?? err)))
-  }
-  const revealLabel = nativeFm === 'finder' ? tr('row.menu.reveal.finder')
-    : nativeFm === 'explorer' ? tr('row.menu.reveal.explorer')
-    : tr('row.menu.reveal')
-  const previewInSidebar = (ev: React.MouseEvent): void => {
-    ev.stopPropagation()
-    const entry = ctxMenu?.entry
-    setCtxMenu(null)
-    if (!entry) return
-    const sessionId = readCurrentSessionId?.()
-    if (sessionId === undefined) {
+  useEffect(() => () => { if (flashTimer.current !== null) clearTimeout(flashTimer.current) }, [])
+  /**
+   * 在右侧栏原生预览中打开文件;`line` 给定时按平台的 `{ params: { line } }`
+   * 约定跳到该行(内容搜索命中行使用)。
+   */
+  const openInSidebarAt = (entry: WsEntry, line?: number): void => {
+    const target = sessionId ?? readCurrentSessionId?.()
+    if (target === undefined) {
       showFlash(tr('preview.noSession'))
       return
     }
@@ -656,7 +729,10 @@ function Panel(props: {
       return
     }
     try {
-      sidebarRightSvc.openResource(fileAddressFor(sessionId, entry.path))
+      sidebarRightSvc.openResource(
+        fileAddressFor(target, entry.path),
+        line === undefined ? undefined : { params: { line } },
+      )
     } catch (err) {
       showFlash(tr('preview.fail') + String((err as Error)?.message ?? err))
     }
@@ -683,16 +759,32 @@ function Panel(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root, cwd, wsState.items])
 
-  const loadDir = useCallback(async (r: string, rel: string) => {
+  const loadDir = useCallback(async (r: string, rel: string, signal?: AbortSignal) => {
     setDirs((d) => ({ ...d, [rel]: { loading: true, error: null, entries: d[rel]?.entries ?? [], truncated: false } }))
+    // 优先走平台工作区文件面(会话工作区 + 平台权限模型);失败时按失败码决定是否回退旧通道。
+    const scope = platformScope(r, sessionId, effectiveCwd)
+    if (scope !== null) {
+      const remote = await remoteList(scope.sessionId, r, rel, signal, c.hideNoise ? NOISE : [])
+      // 监听/重载被取消(目录被收起或根目录已切换)时不落状态,避免写入过期错误
+      if (signal?.aborted === true) return
+      if (remote.ok) {
+        setDirs((d) => ({ ...d, [rel]: { loading: false, error: null, entries: remote.entries, truncated: remote.truncated } }))
+        return
+      }
+      if (!shouldFallbackToLegacy(remote.code)) {
+        setDirs((d) => ({ ...d, [rel]: { loading: false, error: remote.error, entries: [], truncated: false } }))
+        return
+      }
+    }
     try {
       const res = await api<ListResult>('list', { path: r, rel })
+      if (signal?.aborted === true) return
       if (!res.ok) throw new Error(res.error ?? 'unknown')
       setDirs((d) => ({ ...d, [rel]: { loading: false, error: null, entries: res.entries ?? [], truncated: res.truncated === true } }))
     } catch (err) {
       setDirs((d) => ({ ...d, [rel]: { loading: false, error: String((err as Error)?.message ?? err), entries: [], truncated: false } }))
     }
-  }, [])
+  }, [sessionId, effectiveCwd, c.hideNoise])
 
   useEffect(() => {
     if (root === null) return
@@ -722,6 +814,66 @@ function Panel(props: {
     void loadDir(root, '')
     Object.keys(expanded).forEach((rel) => { if (rel !== '') void loadDir(root, rel) })
   }
+
+  // ---------- C1 实时刷新:平台目录变化流 ----------
+  // 展开中的目录(含根)各订阅一个 `workspaceFiles.changes` 流,失效时防抖重载该层。
+  // 监听器按绝对路径增量维护(展开/收起只增删差异项,不整批重建),总量设上限;
+  // 平台面不可用时不订阅,保留手动刷新按钮。
+  const expandedKey = Object.keys(expanded).sort().join('|')
+  const dirWatchers = useRef(new Map<string, { sessionId: string; ctl: AbortController; timer: ReturnType<typeof setTimeout> | null }>())
+  useEffect(() => {
+    const watchers = dirWatchers.current
+    const stop = (abs: string): void => {
+      const watcher = watchers.get(abs)
+      if (watcher === undefined) return
+      watcher.ctl.abort()
+      if (watcher.timer !== null) clearTimeout(watcher.timer)
+      watchers.delete(abs)
+    }
+    const scope = platformScope(root, sessionId, effectiveCwd)
+    if (scope === null) {
+      for (const abs of [...watchers.keys()]) stop(abs)
+      return
+    }
+    const base = normalizeRoot(root ?? '')
+    if (base === '') return
+    const wanted = ['', ...Object.keys(expanded)
+      .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
+      .slice(0, MAX_DIR_WATCHES)]
+      .map((rel) => (rel === '' ? base : `${base}/${rel}`))
+    // 移除不再需要的(含会话切换:sessionId 不匹配也算过期)
+    for (const [abs, watcher] of [...watchers]) {
+      if (!wanted.includes(abs) || watcher.sessionId !== scope.sessionId) stop(abs)
+    }
+    // 增量补开
+    for (const abs of wanted) {
+      if (watchers.has(abs)) continue
+      const ctl = new AbortController()
+      const record = { sessionId: scope.sessionId, ctl, timer: null as ReturnType<typeof setTimeout> | null }
+      watchers.set(abs, record)
+      const rel = abs === base ? '' : abs.slice(base.length + 1)
+      void (async () => {
+        for await (const frame of remoteWatch(scope.sessionId, abs, ctl.signal)) {
+          if (ctl.signal.aborted) return
+          if (frame !== 'change') continue
+          if (record.timer !== null) clearTimeout(record.timer)
+          record.timer = setTimeout(() => {
+            record.timer = null
+            if (!ctl.signal.aborted && root !== null) void loadDir(root, rel, ctl.signal)
+          }, 180)
+        }
+      })()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, expandedKey, loadDir])
+  // 卸载时关掉全部监听器
+  useEffect(() => () => {
+    for (const watcher of dirWatchers.current.values()) {
+      watcher.ctl.abort()
+      if (watcher.timer !== null) clearTimeout(watcher.timer)
+    }
+    dirWatchers.current.clear()
+  }, [])
   const refPath = (entry: WsEntry): string => (c.refStyle === 'relative' && root === cwd) ? entry.rel : entry.path
   /** 生成 @引用 文本:目录带 / 后缀,文件带扩展名 */
   const refAt = (entry: WsEntry): string => entry.type === 'directory' ? `@${refPath(entry)}/` : `@${refPath(entry)}`
@@ -737,6 +889,7 @@ function Panel(props: {
 
   // 分页预览:按行加载第 page 页(每页 c.peekLines 行)
   const loadPreviewPage = useCallback(async (entry: WsEntry, page: number, keepMode = false): Promise<void> => {
+    const offset = page * c.peekLines
     setPreview((prev) => ({
       entry, loading: true, data: null, error: null, page,
       mode: keepMode && prev?.entry.rel === entry.rel ? prev.mode : 'preview',
@@ -744,38 +897,121 @@ function Panel(props: {
       dirty: keepMode && prev?.entry.rel === entry.rel ? prev.dirty : false,
       saving: false, saveError: null,
     }))
-    try {
-      const res = await api<PeekResult>('peek', { root: root ?? '', rel: entry.rel, offset: page * c.peekLines, limit: c.peekLines })
-      if (!res.ok) throw new Error(res.error ?? 'unknown')
-      setPreview((prev) => ({
-        entry, loading: false, data: res, error: null, page,
-        mode: prev?.entry.rel === entry.rel ? prev.mode : 'preview',
-        editContent: prev?.entry.rel === entry.rel ? prev.editContent : '',
-        dirty: prev?.entry.rel === entry.rel ? prev.dirty : false,
-        saving: false, saveError: null,
-      }))
-    } catch (err) {
-      setPreview((prev) => ({
-        entry, loading: false, data: null, error: String((err as Error)?.message ?? err), page,
-        mode: prev?.entry.rel === entry.rel ? prev.mode : 'preview',
-        editContent: prev?.entry.rel === entry.rel ? prev.editContent : '',
-        dirty: prev?.entry.rel === entry.rel ? prev.dirty : false,
-        saving: false, saveError: null,
-      }))
+    let res: PeekResult | null = null
+    let failure: PlatformFailure | null = null
+    // 优先平台面:按行窗口读,超出部分由 eof 判断;非文本 → 按二进制展示。
+    const scope = platformScope(root, sessionId, effectiveCwd)
+    if (scope !== null) {
+      const remote = await remotePage(scope.sessionId, entry.path, offset, c.peekLines)
+      if (remote.ok) {
+        res = {
+          ok: true, binary: false, size: remote.size ?? undefined,
+          lineCount: remote.lineCount, startLine: remote.startLine,
+          content: remote.content, hasMore: remote.hasMore,
+        }
+      } else if (isNotTextCode(remote.code)) {
+        res = { ok: true, binary: true, size: undefined, lineCount: null, startLine: offset, content: '', hasMore: false }
+      } else if (!shouldFallbackToLegacy(remote.code)) {
+        // 业务拒绝(权限/超限/非普通文件):如实展示,不回退,避免绕过平台策略
+        failure = remote
+      }
     }
-  }, [root, c.peekLines])
+    if (res === null && failure === null) {
+      try {
+        const legacy = await api<PeekResult>('peek', { root: root ?? '', rel: entry.rel, offset, limit: c.peekLines })
+        if (!legacy.ok) throw new Error(legacy.error ?? 'unknown')
+        res = legacy
+      } catch (err) {
+        failure = { ok: false, code: 'local-error', error: String((err as Error)?.message ?? err) }
+      }
+    }
+    if (res !== null) {
+      const page0 = res
+      setPreview((prev) => ({
+        entry, loading: false, data: page0, error: null, page,
+        mode: prev?.entry.rel === entry.rel ? prev.mode : 'preview',
+        editContent: prev?.entry.rel === entry.rel ? prev.editContent : '',
+        dirty: prev?.entry.rel === entry.rel ? prev.dirty : false,
+        saving: false, saveError: null,
+      }))
+      return
+    }
+    const message = failure === null ? 'unknown' : failure.error
+    setPreview((prev) => ({
+      entry, loading: false, data: null, error: message, page,
+      mode: prev?.entry.rel === entry.rel ? prev.mode : 'preview',
+      editContent: prev?.entry.rel === entry.rel ? prev.editContent : '',
+      dirty: prev?.entry.rel === entry.rel ? prev.dirty : false,
+      saving: false, saveError: null,
+    }))
+  }, [root, c.peekLines, sessionId, effectiveCwd])
+  /**
+   * 读整文件文本(「插入内容」与编辑模式共用),受 `maxBytes` 预算约束。
+   * 平台面按页累积;不可用或超预算时回退旧 `peek?whole=1`。
+   */
+  const readWholeText = useCallback(async (entry: WsEntry, maxBytes: number): Promise<string | null> => {
+    const scope = platformScope(root, sessionId, effectiveCwd)
+    if (scope !== null) {
+      const remote = await remoteWholeText(scope.sessionId, entry.path, maxBytes)
+      if (remote.ok) return remote.text
+      // 业务拒绝(超限/非文本/取消)绝不再走旧通道:否则会拿一页内容当全文写回
+      if (!shouldFallbackToLegacy(remote.code)) return null
+    }
+    if (root === null) return null
+    try {
+      const legacy = await api<PeekResult>('peek', { root, rel: entry.rel, whole: true })
+      if (!legacy.ok || legacy.content == null) return null
+      // 旧通道的 whole 只在 ≤32KB 时返回全文;否则返回的是一页,不能当全文用
+      if (legacy.hasMore === true) return null
+      if (typeof legacy.lineCount === 'number' && legacy.lineCount > 0) {
+        const lines = legacy.content === '' ? 1 : legacy.content.split('\n').length
+        if (lines !== legacy.lineCount) return null
+      }
+      return legacy.content
+    } catch {
+      return null
+    }
+  }, [root, sessionId, effectiveCwd])
   const openPreview = (entry: WsEntry): void => { void loadPreviewPage(entry, 0) }
   const previewPrev = (): void => { if (preview && preview.page > 0 && !preview.loading) void loadPreviewPage(preview.entry, preview.page - 1) }
   const previewNext = (): void => { if (preview && preview.data?.hasMore && !preview.loading) void loadPreviewPage(preview.entry, preview.page + 1) }
+
+  // ---------- C1 预览实时刷新:平台文件变化流 ----------
+  // 预览中的文件被外部改动时自动重读当前页;编辑态且已修改时不打扰用户。
+  useEffect(() => {
+    const scope = platformScope(root)
+    const entry = preview?.entry ?? null
+    const page = preview?.page ?? 0
+    const editing = preview?.mode === 'edit' && preview.dirty === true
+    if (scope === null || entry === null || editing) return
+    const ctl = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | null = null
+    void (async () => {
+      for await (const frame of remoteWatch(scope.sessionId, entry.path, ctl.signal)) {
+        if (ctl.signal.aborted) return
+        if (frame !== 'change') continue
+        if (timer !== null) clearTimeout(timer)
+        timer = setTimeout(() => {
+          timer = null
+          if (!ctl.signal.aborted) void loadPreviewPage(entry, page, true)
+        }, 300)
+      }
+    })()
+    return () => {
+      ctl.abort()
+      if (timer !== null) clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, preview?.entry.path, preview?.page, preview?.mode, preview?.dirty, loadPreviewPage])
   // 「插入内容」:小文件(≤32KB)整文件取回
   const insertContent = async (): Promise<void> => {
     if (!preview || preview.loading || preview.error || !preview.data || root === null) return
     const d = preview.data
     if (d.binary || (d.size ?? 0) > 32768) return
-    const res = await api<PeekResult>('peek', { root, rel: preview.entry.rel, whole: true })
-    if (!res.ok || res.content == null) return
+    const content = await readWholeText(preview.entry, 32 * 1024)
+    if (content === null) return
     const b = getBridge()
-    if (b) b.insert(res.content)
+    if (b) b.insert(content)
   }
 
   // ---------- 编辑模式 ----------
@@ -785,11 +1021,15 @@ function Panel(props: {
     const d = preview.data
     let fullContent = d.content ?? ''
     if (d.binary || (d.size ?? 0) > 4 * 1024 * 1024) return // 超大文件不编辑
-    if (d.lineCount != null && d.lineCount > c.peekLines) {
-      // 内容不完整,加载全文
-      const res = await api<PeekResult>('peek', { root, rel: preview.entry.rel, whole: true })
-      if (!res.ok || res.content == null) return
-      fullContent = res.content
+    const needsWhole = (d.lineCount != null && d.lineCount > c.peekLines) || (d.lineCount == null && d.hasMore === true)
+    if (needsWhole) {
+      // 内容不完整 → 读全文;平台面或旧通道拒绝时必须提示,否则「点了编辑没反应」
+      const whole = await readWholeText(preview.entry, 4 * 1024 * 1024)
+      if (whole === null) {
+        showFlash(tr('edit.too.large'))
+        return
+      }
+      fullContent = whole
     }
     setPreview((prev) => prev ? { ...prev, mode: 'edit', editContent: fullContent, dirty: false, saveError: null } : prev)
   }
@@ -863,7 +1103,47 @@ function Panel(props: {
   useEffect(() => {
     if (q === '' || !root) {
       setSearchFiles([])
+      setSearchLoading(false)
       return
+    }
+    // 平台面:按名/路径搜索工作区(宿主 ripgrep,尊重 .gitignore 与排除规则),无需爬整棵树
+    const scope = platformScope(root, sessionId, effectiveCwd)
+    if (scope !== null) {
+      const ctl = new AbortController()
+      setSearchLoading(true)
+      const timer = setTimeout(() => {
+        void remoteSearchNames(scope.sessionId, q, {
+          // 与目录树 + 宿主内容搜索保持一致:噪声目录永远不搜(即使树里设置成显示),
+          // 隐藏文件永远可搜(树本身不过滤点文件),不按 .gitignore 过滤。
+          excludedPaths: NOISE,
+          includeHidden: true,
+          respectGitignore: false,
+        }, ctl.signal).then(async (res) => {
+          if (ctl.signal.aborted) return
+          const base = normalizeRoot(root)
+          if (res.ok) {
+            setSearchFiles(res.matches.map((m) => ({
+              rel: m.path,
+              name: basename(m.path),
+              type: m.type,
+              path: `${base}/${m.path}`,
+            })))
+            setSearchLoading(false)
+            return
+          }
+          // 宿主 ripgrep 不可用等装配性失败:回退旧通道整树列举,避免「搜不到但文件明明在」
+          if (!shouldFallbackToLegacy(res.code) && res.code !== 'workspace-file/search-failed') {
+            setSearchFiles([])
+            setSearchLoading(false)
+            return
+          }
+          const files = await fetchAllFiles(root)
+          if (ctl.signal.aborted) return
+          setSearchFiles(files)
+          setSearchLoading(false)
+        })
+      }, 200)
+      return () => { clearTimeout(timer); ctl.abort() }
     }
     let cancelled = false
     setSearchLoading(true)
@@ -874,7 +1154,7 @@ function Panel(props: {
       }
     })
     return () => { cancelled = true }
-  }, [q, root])
+  }, [q, root, c.hideNoise, sessionId, effectiveCwd])
 
   // 内容搜索(宿主侧 grep,/dsh-we/api/search):防抖 300ms,序号丢弃过期响应
   const [contentHits, setContentHits] = useState<SearchHit[]>([])
@@ -990,23 +1270,45 @@ function Panel(props: {
     setSelAnchor(null)
   }
 
+  /**
+   * 平台右键菜单绑定:把行绑到内置 `file` / `directory` 目标,平台负责定位、
+   * 焦点、键盘(Shift+F10 / 上下文菜单键)与动作执行;这里只保留行自身的键盘行为。
+   */
+  const rowTrigger = (entry: WsEntry, line?: number): {
+    onContextMenu?: (ev: React.MouseEvent) => void
+    onKeyDown: (ev: React.KeyboardEvent) => void
+    tabIndex: number
+  } => {
+    const onKeyDown = (ev: React.KeyboardEvent): void => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault()
+        if (entry.type === 'directory') toggle(entry.rel)
+        else insertMarker(entry)
+      } else if (ev.key === 'p' && entry.type !== 'directory') {
+        ev.preventDefault()
+        void openPreview(entry)
+      }
+    }
+    const sid = sessionId ?? readCurrentSessionId?.()
+    if (menuBindings === undefined || sid === undefined) return { onKeyDown, tabIndex: 0 }
+    const target: MenuTargetLike = entry.type === 'directory'
+      ? { kind: 'directory', value: { sessionId: sid, path: entry.path } }
+      : { kind: 'file', value: { sessionId: sid, path: entry.path, ...(line === undefined ? {} : { line }) } }
+    return menuBindings.getTriggerProps(target, { onKeyDown }) as { onKeyDown: (ev: React.KeyboardEvent) => void; tabIndex: number }
+  }
+
   const rowFor = (entry: WsEntry, depth: number, isExp: boolean): React.ReactNode => {
     const isDir = entry.type === 'directory'
     const isSel = selected.has(entry.rel)
     const isPreviewActive = preview?.entry.rel === entry.rel
     return (
-      <div key={entry.rel} role="button" tabIndex={0}
+      <div key={entry.rel} role="button" {...rowTrigger(entry)}
         className={C('dshwe-row') + (isDir ? ` ${C('dshwe-row-dir')}` : ` ${C('dshwe-row-file')}`) + (isSel ? ` ${C('dshwe-row-sel')}` : '') + (isPreviewActive ? ` ${C('dshwe-row-active')}` : '')}
         style={{ paddingLeft: 10 + depth * 16 }}
         title={entry.path + (isDir ? '' : ` · ${tr('row.tip')}`)}
         draggable
         onDragStart={(ev) => onDragStart(ev, entry)}
-        onContextMenu={(ev) => openCtxMenu(ev, entry)}
-        onClick={(ev) => onRowClick(ev, entry)}
-        onKeyDown={(ev) => {
-          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); if (isDir) toggle(entry.rel); else insertMarker(entry) }
-          else if (ev.key === 'p' && !isDir) { ev.preventDefault(); void openPreview(entry) }
-        }}>
+        onClick={(ev) => onRowClick(ev, entry)}>
         <span className={C('dshwe-chev-slot')}>{isDir ? <ChevronSvg open={isExp} /> : null}</span>
         {!isDir ? (
           <button type="button" className={C('dshwe-preview-btn') + (isPreviewActive ? ` ${C('dshwe-preview-btn-on')}` : '')}
@@ -1051,20 +1353,22 @@ function Panel(props: {
       size: null,
     }
     return (
-      <div key={`c:${hit.rel}:${hit.line}`} role="button" tabIndex={0}
+      <div key={`c:${hit.rel}:${hit.line}`} role="button" {...rowTrigger(entry, hit.line)}
         className={C('dshwe-row') + ` ${C('dshwe-row-file')} ${C('dshwe-crow')}`}
         title={entry.path + ` · L${hit.line} · ${tr('row.tip')}`}
         draggable
         onDragStart={(ev) => onDragStart(ev, entry)}
-        onContextMenu={(ev) => openCtxMenu(ev, entry)}
-        onClick={() => insertMarker(entry)}
-        onKeyDown={(ev) => {
-          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); insertMarker(entry) }
-        }}>
+        onClick={() => insertMarker(entry)}>
         <span className={C('dshwe-chev-slot')} />
         {iconFor(entry, false)}
         <span className={C('dshwe-name')}>{hit.name}</span>
-        <span className={C('dshwe-crow-line')}>:{hit.line}</span>
+        <button type="button" className={C('dshwe-crow-line')}
+          title={tr('row.jump')}
+          aria-label={tr('row.jump')}
+          onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
+          onClick={(e) => { e.stopPropagation(); openInSidebarAt(entry, hit.line) }}>
+          :{hit.line}
+        </button>
         <span className={C('dshwe-crow-snippet')}>
           {hit.text.slice(0, hit.start)}
           <mark className={C('dshwe-mark')}>{hit.text.slice(hit.start, hit.end)}</mark>
@@ -1210,29 +1514,23 @@ function Panel(props: {
           <button type="button" className={C('dshwe-prevbtn')} onClick={() => { setSelected(new Set()); setSelAnchor(null) }}>{tr('sel.clear')}</button>
         </div>
       ) : null}
-      {ctxMenu !== null ? (
-        <div className={C('dshwe-ctx')} role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          onClick={(ev) => ev.stopPropagation()} onContextMenu={(ev) => ev.preventDefault()}>
-          {sidebarRightSvc !== null ? (
-            <button type="button" role="menuitem" className={C('dshwe-ctx-item')} onClick={previewInSidebar}>{tr('row.menu.sidebarPreview')}</button>
-          ) : null}
-          <button type="button" role="menuitem" className={C('dshwe-ctx-item')} onClick={copyPath}>{tr('row.menu.copy')}</button>
-          {nativeFm !== null && nativeFm !== undefined ? (
-            <button type="button" role="menuitem" className={C('dshwe-ctx-item')} onClick={revealEntry}>{revealLabel}</button>
-          ) : null}
-        </div>
-      ) : null}
     </>
   )
 
   return (
-    <div className={C('dshwe-panel')} ref={(el) => {
-      // 通知 popup 更新宽度:preview 打开时撑宽,关闭时缩回
-      if (el?.parentElement) {
-        const expanded = !!pv
-        el.parentElement.style.width = expanded ? `calc(var(--dshwe-base-w, 384px) + 340px)` : `var(--dshwe-base-w, 384px)`
-      }
-    }}>
+    // data-window-drag-exclude:DSH 0.2.2-rc.1 起 macOS 桌面只自动排除 drag 行内的控件,
+    // 覆盖窗口顶带的浮层必须自己声明排除,否则顶部 48px 的交互会变成拖动窗口。
+    // tab 形态由平台侧栏给尺寸,不做宽度动画、也不需要拖拽排除。
+    <div className={C('dshwe-panel') + (variant === 'tab' ? ` ${C('dshwe-panel-tab')}` : '')}
+      data-window-drag-exclude={variant === 'tab' ? undefined : 'true'}
+      ref={(el) => {
+        if (variant === 'tab') return
+        // 通知 popup 更新宽度:preview 打开时撑宽,关闭时缩回
+        if (el?.parentElement) {
+          const expanded = !!pv
+          el.parentElement.style.width = expanded ? `calc(var(--dshwe-base-w, 384px) + 340px)` : `var(--dshwe-base-w, 384px)`
+        }
+      }}>
       <div className={C('dshwe-head')}>
         <span className={C('dshwe-head-ico')}>
           <svg viewBox="0 0 16 16" width={17} height={17} aria-hidden="true"><path d={FOLDER_D} fill="currentColor" /></svg>
@@ -1241,9 +1539,11 @@ function Panel(props: {
         <button type="button" className={C('dshwe-icobtn')} onClick={refresh} title={tr('refresh')} aria-label={tr('refresh')}>
           <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89M13.5 1.5v3h-3" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
         </button>
-        <button type="button" className={C('dshwe-icobtn')} onClick={closeDrawer} title={tr('close')} aria-label={tr('close')}>
-          <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
-        </button>
+        {variant === 'tab' ? null : (
+          <button type="button" className={C('dshwe-icobtn')} onClick={closeDrawer} title={tr('close')} aria-label={tr('close')}>
+            <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
+          </button>
+        )}
       </div>
       <div className={C('dshwe-tabs')} role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'files'}
@@ -1267,19 +1567,103 @@ function Panel(props: {
   )
 }
 
+/** 无钩子时的稳定替身(React 规则要求 hook 身份稳定)。 */
+const NO_HOOK = (): unknown => undefined
+
+/** 原生右侧栏 tab 的正文 props(session 作用域 slot 提供 sessionId 与标准 hook)。 */
+interface TabBodyProps {
+  sessionId?: string
+  useSessions?: (selector: (s: unknown) => unknown) => unknown
+  useWorkspaces?: (selector: (s: unknown) => unknown) => unknown
+  useContextMenu?: UseContextMenuLike
+}
+
+/**
+ * 原生 tab 形态的面板正文。
+ * 与浮层共用 `Panel` 与拖拽桥;尺寸/关闭由平台侧栏负责,这里只负责内容与投放接管。
+ */
+function TabBody(props: TabBodyProps) {
+  const [dragKind, setDragKind] = useState<'file' | 'dir' | null>(null)
+  useDragBridge(setDragKind)
+  return (
+    <div className={C('dshwe-tabwrap')}>
+      {dragKind !== null ? (
+        <div className={C('dshwe-hint')}><div className={C('dshwe-hint-chip')}>
+          <svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true"><path d="M8 3.5v6M5.7 7.2L8 9.5l2.3-2.3M3.5 12.5h9" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" /></svg>
+          {dragKind === 'dir' ? tr('drop.hint.dir') : tr('drop.hint')}
+        </div></div>
+      ) : null}
+      <Panel
+        variant="tab"
+        sessionId={props.sessionId}
+        useWorkspaces={props.useWorkspaces ?? NO_HOOK}
+        useSessions={props.useSessions ?? NO_HOOK}
+        useContextMenu={props.useContextMenu}
+        onDraggingChange={setDragKind}
+      />
+    </div>
+  )
+}
+
 // ---------- 弹窗根:浮动面板,位于顶部 header 与输入框之间,带展开/收起动画 ----------
+/** 拖拽桥:面板行把 MARKER 数据放进 dataTransfer,这里在 document 上接管投放。
+ *  浮层形态与原生 tab 形态共用同一实现,两种入口都能把文件引用送进 composer。 */
+function useDragBridge(setDragKind: (v: 'file' | 'dir' | null) => void): void {
+  useEffect(() => {
+    const hasMarker = (e: DragEvent): boolean => !!e.dataTransfer && Array.from(e.dataTransfer.types ?? []).includes(MARKER)
+    const readPayload = (e: DragEvent): { root?: string; rel?: string; name?: string; type?: string } | null => {
+      const raw = e.dataTransfer?.getData(MARKER) ?? ''
+      try { return raw ? JSON.parse(raw) as { root?: string; rel?: string; name?: string; type?: string } : null } catch { return null }
+    }
+    const onDragOver = (e: DragEvent): void => { if (!hasMarker(e)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy' }
+    const insertRef = (payload: { root?: string; rel?: string; type?: string }): void => {
+      const b = getBridge()
+      if (!b || !payload.rel) {
+        console.warn('[dsh-workspace-explorer] drop: bridge not set, cannot insert reference')
+        return
+      }
+      const root = payload.root ?? getEffectiveRoot()
+      const useRel = cfg.refStyle === 'relative' && root !== null && root === activeCwd
+      const absPath = root ? `${root.replace(/\/+$/, '')}/${payload.rel}` : payload.rel
+      const p = useRel ? payload.rel : absPath
+      b.insert(payload.type === 'directory' ? `@${p}/` : `@${p}`)
+    }
+    const onDrop = (e: DragEvent): void => {
+      if (!hasMarker(e)) return
+      const payload = readPayload(e)
+      if (payload === null) return
+      const target = e.target instanceof HTMLElement ? e.target : null
+      const inComposer = !!target?.closest('[data-composer-card] textarea')
+      // 文件落在 composer 上由输入框自己处理(它已拿到 text/plain 的 @引用)
+      if (payload.type !== 'directory' && inComposer) { setDragKind(null); return }
+      e.preventDefault(); e.stopPropagation(); setDragKind(null)
+      insertRef(payload)
+    }
+    const onDragEnd = (): void => setDragKind(null)
+    document.addEventListener('dragover', onDragOver, true)
+    document.addEventListener('drop', onDrop, true)
+    document.addEventListener('dragend', onDragEnd)
+    return () => {
+      document.removeEventListener('dragover', onDragOver, true)
+      document.removeEventListener('drop', onDrop, true)
+      document.removeEventListener('dragend', onDragEnd)
+    }
+  }, [setDragKind])
+}
+
 function DrawerRoot(props: {
-  useWorkspaces: (s: unknown) => unknown
-  useSessions: (s: unknown) => unknown
+  useWorkspaces: (selector: (s: unknown) => unknown) => unknown
+  useSessions: (selector: (s: unknown) => unknown) => unknown
+  useContextMenu?: UseContextMenuLike
 }) {
   const [on, setOn] = useState(getOpen())
   const [shown, setShown] = useState(getOpen())
   const [closing, setClosing] = useState(false)
-  const [rect, setRect] = useState({ top: 48, height: 480 })
-  const [dragKind, setDragKind] = useState<'file' | 'dir' | null>(null)
   const [c, setC] = useState(getCfg())
+  const [native, setNative] = useState(useNativeTab())
   useEffect(() => subscribeOpen(setOn), [])
   useEffect(() => subscribeCfg(setC), [])
+  useEffect(() => subscribeNativeTab(() => setNative(useNativeTab())), [])
   // 打开/收起动画:打开先挂载再置 shown,关闭保留挂载 ~200ms 让过渡播完
   useEffect(() => {
     if (on) {
@@ -1293,6 +1677,35 @@ function DrawerRoot(props: {
     const t = setTimeout(() => setClosing(false), 200)
     return () => clearTimeout(t)
   }, [on])
+  // 原生 tab 可用时浮层彻底让位:不渲染、不装监听、不测量
+  if (native) return null
+  return (
+    <OverlaySurface
+      useWorkspaces={props.useWorkspaces}
+      useSessions={props.useSessions}
+      useContextMenu={props.useContextMenu}
+      on={on}
+      shown={shown}
+      closing={closing}
+      width={c.width}
+    />
+  )
+}
+
+/** 浮层形态的本体:只有它挂载时才安装 document 级拖拽监听。 */
+function OverlaySurface(props: {
+  useWorkspaces: (selector: (s: unknown) => unknown) => unknown
+  useSessions: (selector: (s: unknown) => unknown) => unknown
+  useContextMenu?: UseContextMenuLike
+  on: boolean
+  shown: boolean
+  closing: boolean
+  width: number
+}) {
+  const { on, shown, closing, width } = props
+  const [rect, setRect] = useState({ top: 48, height: 480 })
+  const [dragKind, setDragKind] = useState<'file' | 'dir' | null>(null)
+  useDragBridge(setDragKind)
   // Esc 关闭弹窗
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') closeDrawer() }
@@ -1311,63 +1724,21 @@ function DrawerRoot(props: {
     window.addEventListener('resize', update)
     return () => { ro.disconnect(); window.removeEventListener('resize', update) }
   }, [])
-  useEffect(() => {
-    const hasMarker = (e: DragEvent): boolean => !!e.dataTransfer && Array.from(e.dataTransfer.types ?? []).includes(MARKER)
-    const readPayload = (e: DragEvent): { root?: string; rel?: string; name?: string; type?: string } | null => {
-      const raw = e.dataTransfer?.getData(MARKER) ?? ''
-      try { return raw ? JSON.parse(raw) as { root?: string; rel?: string; name?: string; type?: string } : null } catch { return null }
-    }
-    const onDragOver = (e: DragEvent): void => { if (!hasMarker(e)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy' }
-    const onDrop = (e: DragEvent): void => {
-      if (!hasMarker(e)) return
-      const payload = readPayload(e)
-      const target = e.target instanceof HTMLElement ? e.target : null
-      const inComposer = !!target?.closest('[data-composer-card] textarea')
-      // 目录:插入 @引用(与面板点击一致)
-      if (payload?.type === 'directory') {
-        e.preventDefault(); e.stopPropagation(); setDragKind(null)
-        const b = getBridge()
-        if (b && payload.rel) {
-          const root = payload.root ?? getEffectiveRoot()
-          const useRel = cfg.refStyle === 'relative' && root !== null && root === activeCwd
-          const absPath = root ? `${root.replace(/\/+$/, '')}/${payload.rel}` : payload.rel
-          const p = useRel ? payload.rel : absPath
-          b.insert(`@${p}/`)
-        } else if (!b) {
-          console.warn('[dsh-workspace-explorer] drop: bridge not set, cannot insert directory reference')
-        }
-        return
-      }
-      // 文件:插入 @引用
-      if (inComposer) { setDragKind(null); return }
-      e.preventDefault(); e.stopPropagation(); setDragKind(null)
-      const b = getBridge()
-      if (b && payload?.rel) {
-        const isDir = payload.type === 'directory'
-        // 统一格式:尊重 refStyle 设置
-        const root = payload.root ?? getEffectiveRoot()
-        const useRel = cfg.refStyle === 'relative' && root !== null && root === activeCwd
-        const absPath = root ? `${root.replace(/\/+$/, '')}/${payload.rel}` : payload.rel
-        const p = useRel ? payload.rel : absPath
-        b.insert(isDir ? `@${p}/` : `@${p}`)
-      } else if (!b) {
-        console.warn('[dsh-workspace-explorer] drop: bridge not set, cannot insert file reference')
-      }
-    }
-    const onDragEnd = (): void => setDragKind(null)
-    document.addEventListener('dragover', onDragOver, true)
-    document.addEventListener('drop', onDrop, true)
-    document.addEventListener('dragend', onDragEnd)
-    return () => {
-      document.removeEventListener('dragover', onDragOver, true)
-      document.removeEventListener('drop', onDrop, true)
-      document.removeEventListener('dragend', onDragEnd)
-    }
-  }, [])
   return (
     <div className={C('dshwe-layer')}>
       {dragKind !== null ? <div className={C('dshwe-hint')}><div className={C('dshwe-hint-chip')}><svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true"><path d="M8 3.5v6M5.7 7.2L8 9.5l2.3-2.3M3.5 12.5h9" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" /></svg>{dragKind === 'dir' ? tr('drop.hint.dir') : tr('drop.hint')}</div></div> : null}
-      {on || closing ? <div className={C('dshwe-popup') + (shown ? ` ${C('dshwe-popup-on')}` : '')} style={{ top: rect.top, height: rect.height, '--dshwe-base-w': `${c.width}px` } as React.CSSProperties}><Panel {...props} onDraggingChange={setDragKind} /></div> : null}
+      {on || closing ? (
+        <div className={C('dshwe-popup') + (shown ? ` ${C('dshwe-popup-on')}` : '')}
+          data-window-drag-exclude="true"
+          style={{ top: rect.top, height: rect.height, '--dshwe-base-w': `${width}px` } as React.CSSProperties}>
+          <Panel
+            useWorkspaces={props.useWorkspaces}
+            useSessions={props.useSessions}
+            useContextMenu={props.useContextMenu}
+            onDraggingChange={setDragKind}
+          />
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -1379,14 +1750,59 @@ let tr = (k: string, vars?: Record<string, string | number>): string => {
   return s
 }
 
+/** 平台右键菜单目标(结构子集;`file` / `directory` 是 rc.5 内置目标类别)。 */
+type MenuTargetLike =
+  | { kind: 'file'; value: { sessionId: string; path: string; line?: number } }
+  | { kind: 'directory'; value: { sessionId: string; path: string } }
+
+/** `useContextMenu()` 返回的绑定面(结构子集)。 */
+interface ContextMenuBindingsLike {
+  getTriggerProps(
+    target: MenuTargetLike | (() => MenuTargetLike) | undefined,
+    handlers?: { onContextMenu?: (ev: React.MouseEvent) => void; onKeyDown?: (ev: React.KeyboardEvent) => void; tabIndex?: number },
+  ): { onContextMenu?: (ev: React.MouseEvent) => void; onKeyDown?: (ev: React.KeyboardEvent) => void; tabIndex?: number }
+}
+type UseContextMenuLike = () => ContextMenuBindingsLike
+
+/** 菜单贡献(结构子集)。 */
+interface MenuContributionLike {
+  id: string
+  target: 'file' | 'directory'
+  order: number
+  resolve(target: { sessionId: string; path: string; line?: number }, signal: AbortSignal): MenuActionLike[] | Promise<MenuActionLike[]>
+}
+interface MenuActionLike {
+  id: string
+  label: string
+  disabled?: boolean
+  separatorBefore?: boolean
+  icon?: { key: string }
+  failureLabel?: string
+  run?: () => void | Promise<void>
+}
+interface ContextMenusLike {
+  register(contribution: MenuContributionLike): () => void
+  notify(text: string, success?: boolean): void
+}
+
 interface SlotsLike {
   inject(name: string, fn: () => unknown): void
-  register(options: { name: string; id: string; order?: number; label?: string | (() => string) }, component: (props: never) => React.ReactNode): unknown
+  register(
+    options: {
+      name: string
+      id?: string
+      key?: string
+      order?: number
+      locale?: string
+      label?: string | (() => string)
+    },
+    component: (props: never) => React.ReactNode,
+  ): unknown
 }
 interface CtxLike {
   get(name: string): unknown
   effect(fn: () => () => void): void
-  inject(deps: string[], callback: (scope: unknown) => unknown): void
+  inject(deps: string[], callback: (scope: unknown) => unknown): unknown
 }
 
 export const inject = ['slots', 'locale']
@@ -1550,16 +1966,165 @@ function applyImpl(ctx: CtxLike): void {
 
   // ---------- 右侧栏导航面(打开文件 → 原生预览,同 chat openFile/reference openReference 落点) ----------
   try {
-    ctx.inject(['sidebarRight'], (scope) => {
-      const svc = (scope as unknown as { sidebarRight?: SidebarRightLike }).sidebarRight
+    ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
+      const s = scope as unknown as {
+        sidebarRight?: SidebarRightLike
+        sidebarRightTabs?: { register(definition: unknown): () => void }
+      }
+      const svc = s.sidebarRight
+      const tabs = s.sidebarRightTabs
       if (svc === undefined) return
       sidebarRightSvc = svc
+      if (tabs === undefined) {
+        // 只有导航面、没有 tab 注册表(极旧组合):保留浮层入口
+        return () => {
+          if (sidebarRightSvc === svc) sidebarRightSvc = null
+        }
+      }
+      // 原生 tab:类型(静态声明)+ 正文(keyed slot),两者随注入生命周期自动摘除
+      const disposeType = tabs.register({
+        id: TAB_ID,
+        kind: TAB_KIND,
+        priority: 'extension',
+        title: () => tr('panel.title'),
+        guide: [{
+          id: 'workspace',
+          order: 20,
+          title: () => tr('guide.title'),
+          description: () => tr('guide.description'),
+        }],
+      })
+      // `slots.inject(name, cb)` 返回的正是该注入的 disposer(与官方 ui-sidebar-files 的
+      // `ctx.effect(() => ctx.slots.inject(...))` 同构),服务抖动重跑时必须先摘旧的 keyed 注册。
+      const disposeBody = slots.inject('sidebar.right.pane.tab', () => slots.register(
+        { name: 'sidebar.right.pane.tab', key: TAB_ID },
+        (props: never) => <SafeBoundary><TabBody {...(props as unknown as TabBodyProps)} /></SafeBoundary>,
+      )) as (() => void) | undefined
+      setNativeTabEnabled(true)
+      console.info('[dsh-workspace-explorer] native right-sidebar tab registered')
       return () => {
+        setNativeTabEnabled(false)
+        // 服务重新挂载后应重新尝试原生 tab,不要沿用上一次的降级
+        overlayForced = false
+        try { disposeBody?.() } catch { /* 注入已被框架回收 */ }
+        disposeType()
         if (sidebarRightSvc === svc) sidebarRightSvc = null
       }
     })
   } catch {
-    // sidebarRight 不可用(旧版 DSH):预览菜单项自动隐藏
+    // sidebarRight 不可用(旧版 DSH):预览菜单项自动隐藏,入口退回浮层
+  }
+
+  // ---------- 行右键菜单:注册到平台 ctx.contextMenus(0.2.2+) ----------
+  // 内置目标类别 `file` / `directory` 复用平台菜单:定位、焦点、键盘(Shift+F10)、
+  // 无障碍与"点外部关闭"都由 ui-context-menu 负责,本插件只贡献动作。
+  try {
+    ctx.inject(['contextMenus'], (scope) => {
+      const menus = (scope as unknown as { contextMenus?: ContextMenusLike }).contextMenus
+      if (menus === undefined) return
+      const buildActions = (
+        target: { sessionId: string; path: string; line?: number },
+        kind: 'file' | 'directory',
+      ): MenuActionLike[] => {
+        const actions: MenuActionLike[] = [{
+          id: 'insert-ref',
+          label: tr('menu.insertRef'),
+          icon: { key: 'wsx.ref' },
+          failureLabel: tr('menu.insertFail'),
+          run: () => {
+            const bridge = getBridge()
+            if (bridge === null) throw new Error('no-composer')
+            bridge.insert(refTextFor(target.path, kind))
+          },
+        }]
+        if (kind === 'file') {
+          actions.push({
+            id: 'insert-content',
+            label: tr('menu.insertContent'),
+            icon: { key: 'wsx.content' },
+            failureLabel: tr('menu.insertContentFail'),
+            run: async () => {
+              const text = await readWholeForMenu(target.sessionId, target.path, 4 * 1024 * 1024)
+              const bridge = getBridge()
+              if (bridge === null) throw new Error('no-composer')
+              bridge.insert(text)
+            },
+          })
+          if (target.line !== undefined && sidebarRightSvc !== null) {
+            const line = target.line
+            actions.push({
+              id: 'open-at-line',
+              label: tr('row.jump'),
+              icon: { key: 'wsx.line' },
+              run: () => {
+                sidebarRightSvc?.openResource(
+                  fileAddressFor(target.sessionId, target.path),
+                  { params: { line } },
+                )
+              },
+            })
+          }
+        }
+        actions.push({
+          id: 'copy-path',
+          label: tr('row.menu.copy'),
+          icon: { key: 'wsx.copy' },
+          separatorBefore: true,
+          failureLabel: tr('copy.fail'),
+          run: async () => {
+            await navigator.clipboard.writeText(target.path)
+            menus.notify(tr('path.copied'), true)
+          },
+        })
+        return actions
+      }
+      const disposers: Array<() => void> = []
+      for (const kind of ['file', 'directory'] as const) {
+        disposers.push(menus.register({
+          id: `${TAB_ID}/${kind}`,
+          target: kind,
+          order: 120,
+          resolve: (target) => buildActions(target, kind),
+        }))
+      }
+      // 动作图标走 keyed slot `contextMenu.icon`,不引入 ui-primitives(第三方包不宜运行时依赖它)
+      const icons: Array<[string, () => React.ReactNode]> = [
+        ['wsx.ref', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M2.5 8h7M6.5 4.5L10 8l-3.5 3.5M12.5 3v10" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" /></svg>],
+        ['wsx.content', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M5.8 9h4.4M5.8 11.2h3.2" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" /></svg>],
+        ['wsx.line', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M8 2.5v9M5.2 8.9L8 11.7l2.8-2.8M3 14h10" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" /></svg>],
+        ['wsx.copy', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M5.5 5.5h7v8h-7zM3.5 10.5v-8h7" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinejoin="round" /></svg>],
+      ]
+      for (const [key, Icon] of icons) {
+        disposers.push(slots.inject('contextMenu.icon', () => slots.register(
+          { name: 'contextMenu.icon', key },
+          Icon as (props: never) => React.ReactNode,
+        )) as unknown as () => void)
+      }
+      console.info('[dsh-workspace-explorer] context menu contributions registered')
+      return () => { for (const dispose of disposers) { try { dispose() } catch { /* 已随插件卸载回收 */ } } }
+    })
+  } catch {
+    // 组合未挂载 ui-context-menu:行右键退回浏览器原生菜单
+  }
+
+  // ---------- 平台工作区文件面(ctx.remote.workspaceFiles,DSH 0.2.2+) ----------
+  // 有它就用官方通道(会话绑定 + 平台权限 + 分页/二进制/搜索/变化流);
+  // 没有则保留旧 /dsh-we/api/* 通道(旧版 DSH)。
+  try {
+    // 两个名字都要注入(与官方消费方 dsh-client-ui-sidebar-files / dsh-api-workspace-files 一致):
+    // - 'remote' 让回调里可以读 `scope.remote`(只注入命名空间会抛 cannot get property "remote" without inject);
+    // - 'remote.workspaceFiles' 让回调等到该命名空间服务真正挂载 —— 每个 namespace 是独立
+    //   Cordis 服务,由 dsh-api-remotes 在 `remote` 就绪后异步 $mount,只等父服务会撞竞态。
+    ctx.inject(['remote', 'remote.workspaceFiles'], (scope) => {
+      const remote = (scope as unknown as { remote?: { workspaceFiles?: WorkspaceFilesFace } }).remote
+      const face = remote?.workspaceFiles
+      if (face === undefined) return
+      setWorkspaceFilesFace(face)
+      console.info('[dsh-workspace-explorer] workspaceFiles remote available')
+      return () => setWorkspaceFilesFace(null)
+    })
+  } catch {
+    // 旧版 DSH / 组合未挂载 workspace-files:静默保留旧通道
   }
 
   // ---------- 自动设置输入桥:从 conversation.input 服务获取 setDraft ----------
@@ -1638,8 +2203,25 @@ function applyImpl(ctx: CtxLike): void {
               console.debug('[dsh-workspace-explorer] @ candidates: no workspace root available')
               return []
             }
+            const q = req.query.trim().toLowerCase()
+            // 平台面:直接把查询交给宿主 ripgrep,不必先爬整棵树。
+            const scope = platformScope(root)
+            if (scope !== null && q !== '') {
+              const res = await remoteSearchNames(scope.sessionId, q, {
+                // 与面板搜索使用同一套可见性规则
+                excludedPaths: NOISE,
+                includeHidden: true,
+                respectGitignore: false,
+              })
+              if (res.ok) {
+                console.debug(`[dsh-workspace-explorer] @ candidates: ${res.matches.length} platform matches for "${q}"`)
+                return res.matches.slice(0, 50).map((m) => ({
+                  name: basename(m.path),
+                  description: m.type === 'directory' ? `${m.path}/` : m.path,
+                }))
+              }
+            }
             const files = await fetchAllFiles(root)
-            const q = req.query.toLowerCase()
             const list = q !== ''
               ? files.filter((f) => f.name.toLowerCase().includes(q) || f.rel.toLowerCase().includes(q))
               : files
@@ -1657,8 +2239,9 @@ function applyImpl(ctx: CtxLike): void {
             const rel = isDir ? desc.slice(0, -1) : desc
             // 从文件缓存查找对应的绝对路径
             const cached = fileCache.find((f) => f.rel === rel)
-            const absPath = cached?.path ?? rel
             const root = getEffectiveRoot()
+            // 平台搜索结果不进 fileCache:绝对路径按根目录现拼,避免回落到相对路径
+            const absPath = cached?.path ?? (root !== null ? `${normalizeRoot(root)}/${rel}` : rel)
             const useRel = cfg.refStyle === 'relative' && root !== null && root === activeCwd
             const p = useRel ? rel : absPath
             console.debug('[dsh-workspace-explorer] @ onPick:', isDir ? `@${p}/` : `@${p}`)
@@ -1683,14 +2266,19 @@ function applyImpl(ctx: CtxLike): void {
     { name: 'conversation.session.header.utilities', id: 'workspace-explorer-drawer', order: 20, label: () => tr('drawer.tip') },
     () => <SafeBoundary><HeaderAction /></SafeBoundary>,
   ))
-  // 占位注册:顶掉旧版原生包在侧边栏底部的「文件」按钮(用户要求仅保留会话头部入口)
+  // 占位注册(空渲染):list 型 slot 是叠加语义,这一条不会「顶掉」别人的按钮,
+  // 只是保证本插件的 footer 位置不出现任何东西(入口仅保留会话头部胶囊)。
   slots.inject('sidebar.footer.action', () => slots.register(
     { name: 'sidebar.footer.action', id: 'workspace-explorer' },
     () => null,
   ))
   slots.inject('shell.overlay', () => slots.register(
     { name: 'shell.overlay', id: 'workspace-explorer-panel' },
-    (props: never) => <SafeBoundary><DrawerRoot {...(props as { useWorkspaces: (s: unknown) => unknown; useSessions: (s: unknown) => unknown })} /></SafeBoundary>,
+    (props: never) => <SafeBoundary><DrawerRoot {...(props as unknown as {
+      useWorkspaces: (selector: (s: unknown) => unknown) => unknown
+      useSessions: (selector: (s: unknown) => unknown) => unknown
+      useContextMenu?: UseContextMenuLike
+    })} /></SafeBoundary>,
   ))
   slots.inject('conversation.input.dock', () => slots.register(
     { name: 'conversation.input.dock', id: 'workspace-explorer-bridge' },

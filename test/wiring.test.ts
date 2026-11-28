@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest'
+import { apply } from '../src/client/index'
+
+/**
+ * P2 接线测试:用假的 Cordis Context 驱动客户端 `apply()`,断言
+ * - 原生右侧栏 tab 类型/正文/图标的注册形状;
+ * - 平台右键菜单对 `file` / `directory` 的贡献与动作集合;
+ * - 其余挂载点仍然存在。
+ *
+ * 这里不渲染 React(环境是 node),只验证「注册了什么」这一层契约。
+ */
+
+interface Recording {
+  definitions: Array<Record<string, unknown>>
+  contributions: Array<{ id: string; target: string; order: number; resolve: (t: unknown, s: AbortSignal) => unknown }>
+  slots: Array<{ name: string; key?: string; id?: string }>
+  injected: string[][]
+}
+
+/** 假客户端 Context:服务全部就绪,记录每次注册。 */
+function fakeContext(): { ctx: never; recorded: Recording } {
+  const recorded: Recording = { definitions: [], contributions: [], slots: [], injected: [] }
+  const slots = {
+    inject(name: string, fn: () => unknown): () => void {
+      fn()
+      return () => {}
+    },
+    register(options: { name: string; key?: string; id?: string }): () => void {
+      recorded.slots.push(options)
+      return () => {}
+    },
+  }
+  const services: Record<string, unknown> = {
+    slots,
+    locale: { register: () => () => {}, bind: () => (key: string) => key },
+    sidebarRight: { openResource: () => {}, openTab: () => {} },
+    sidebarRightTabs: {
+      register(definition: Record<string, unknown>): () => void {
+        recorded.definitions.push(definition)
+        return () => {}
+      },
+    },
+    contextMenus: {
+      register(contribution: Recording['contributions'][number]): () => void {
+        recorded.contributions.push(contribution)
+        return () => {}
+      },
+      notify: () => {},
+    },
+    remote: { workspaceFiles: {} },
+    sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} }, scope: () => undefined },
+    uiSession: { adapter: { current: { getSnapshot: () => ({ key: undefined }), subscribe: () => () => {} } } },
+    conversation: { input: { for: () => ({}) } },
+    inputTriggers: { registerSource: () => () => {} },
+    configForms: undefined,
+    workspaces: undefined,
+  }
+  // 真实 Cordis 的子 scope 把服务直接挂在属性上;这里用 Proxy 模拟同一形状
+  const scope = new Proxy({} as Record<string | symbol, unknown>, {
+    get(_target, key) {
+      if (key === 'get') return (name: string) => services[name]
+      if (key === 'effect') return (fn: () => () => void) => { fn() }
+      if (key === 'inject') return (deps: string[], callback: (child: unknown) => unknown) => {
+        recorded.injected.push(deps)
+        return callback(scope)
+      }
+      return services[String(key)]
+    },
+  })
+  return { ctx: scope as never, recorded }
+}
+
+describe('client wiring (P2)', () => {
+  it('registers the native right-sidebar tab type as a page type', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    expect(recorded.injected.some((deps) => deps.includes('sidebarRightTabs'))).toBe(true)
+    expect(recorded.definitions).toHaveLength(1)
+    const definition = recorded.definitions[0] as {
+      id: string; kind: string; priority: string
+      title: () => string; patterns?: unknown
+      guide: Array<{ id: string; order: number; title: () => string }>
+    }
+    expect(definition.id).toBe('@jiyr0119/dsh-workspace-explorer')
+    expect(definition.kind).toBe('workspace-explorer')
+    expect(definition.priority).toBe('extension')
+    // 页面类型:不认领资源地址
+    expect(definition.patterns).toBeUndefined()
+    expect(typeof definition.title()).toBe('string')
+    expect(definition.title().length).toBeGreaterThan(0)
+    expect(definition.guide[0]?.id).toBe('workspace')
+    expect(typeof definition.guide[0]?.order).toBe('number')
+    expect(typeof definition.guide[0]?.title()).toBe('string')
+  })
+
+  it('registers the tab body and platform menu icons under keyed slots', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    const body = recorded.slots.find((slot) => slot.name === 'sidebar.right.pane.tab')
+    expect(body?.key).toBe('@jiyr0119/dsh-workspace-explorer')
+    const iconKeys = recorded.slots.filter((slot) => slot.name === 'contextMenu.icon').map((slot) => slot.key)
+    expect(iconKeys).toEqual(expect.arrayContaining(['wsx.ref', 'wsx.content', 'wsx.copy']))
+  })
+
+  it('contributes row actions to both built-in target kinds', async () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    const targets = recorded.contributions.map((contribution) => contribution.target).sort()
+    expect(targets).toEqual(['directory', 'file'])
+    for (const contribution of recorded.contributions) {
+      expect(contribution.id.startsWith('@jiyr0119/dsh-workspace-explorer/')).toBe(true)
+      expect(typeof contribution.order).toBe('number')
+    }
+    const fileContribution = recorded.contributions.find((contribution) => contribution.target === 'file')
+    const directoryContribution = recorded.contributions.find((contribution) => contribution.target === 'directory')
+    if (fileContribution === undefined || directoryContribution === undefined) throw new Error('missing contribution')
+    const signal = new AbortController().signal
+    const fileActions = await fileContribution.resolve({ sessionId: 's1', path: '/ws/a.ts', line: 12 }, signal) as Array<{ id: string; label: string; failureLabel?: string }>
+    expect(fileActions.map((action) => action.id)).toEqual(expect.arrayContaining(['insert-ref', 'insert-content', 'copy-path']))
+    // 标签必须是本地化后的字符串,不能漏成字典键
+    for (const action of fileActions) {
+      expect(typeof action.label).toBe('string')
+      expect(action.label).not.toMatch(/^[\w.]+$/)
+      if (action.failureLabel !== undefined) expect(action.failureLabel).not.toMatch(/^[\w.]+$/)
+    }
+    const directoryActions = await directoryContribution.resolve({ sessionId: 's1', path: '/ws/src' }, signal) as Array<{ id: string }>
+    const ids = directoryActions.map((action) => action.id)
+    expect(ids).toContain('insert-ref')
+    expect(ids).toContain('copy-path')
+    // 目录不能"插入内容"
+    expect(ids).not.toContain('insert-content')
+  })
+
+  it('keeps the other mount points registered', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    const names = recorded.slots.map((slot) => slot.name)
+    expect(names).toEqual(expect.arrayContaining([
+      'conversation.session.header.utilities',
+      'sidebar.footer.action',
+      'shell.overlay',
+      'conversation.input.dock',
+      'settings.section',
+    ]))
+  })
+
+  it('survives a context without the newer services (older compositions)', () => {
+    const bare = {
+      get(name: string): unknown {
+        if (name === 'slots') {
+          return { inject: (_n: string, fn: () => unknown) => { fn(); return () => {} }, register: () => () => {} }
+        }
+        return undefined
+      },
+      effect: (fn: () => () => void) => fn(),
+      inject: (_deps: string[], _callback: (scope: unknown) => unknown) => undefined,
+    }
+    expect(() => apply(bare as never)).not.toThrow()
+  })
+})
