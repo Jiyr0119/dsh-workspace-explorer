@@ -20,7 +20,7 @@
 ```
 src/index.ts           → lib/index.js   (Host: webServer 路由)
 src/client/index.tsx   → lib/client.js  (浏览器:__ModuleLoader__ bundle)
-dsh.plugin.json        (id / main / client.main)
+package.json           (dsh.bundle.patch / dsh.client / engines.dsh)
 cordis.patch.yml       (composition 行)
 ```
 
@@ -69,16 +69,21 @@ window.__ModuleLoader__.load({ id: '@jiyr0119/dsh-workspace-explorer', factory: 
 
 ### 3. 装配文件
 
-- `dsh.plugin.json`:
+- `package.json`(0.2.2-rc.5 起唯一的清单来源;`dsh.plugin.json` / `manifest.json` 已无消费者,不要再加回来):
 
 ```json
 {
-  "id": "dsh-workspace-explorer",
-  "version": "0.4.0",
-  "main": "./lib/index.js",
-  "client": { "main": "./lib/client.js" }
+  "engines": { "dsh": ">=0.2.2-rc.1 <0.3.0-0" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-renderer", "..."] }
+  }
 }
 ```
+
+> `engines.dsh` 优先于 `@deepseek-ai/dsh*` peerDependencies 决定安装兼容性(见 `dsh-app-boot` 的
+> `evaluatePluginCompatibility`)。`dsh.client.inject` 里写的是**客户端行名**:`slots` 服务由
+> `dsh-client-ui-renderer` 提供,`dsh-client-ui-slots` 不再是行。
 
 - `cordis.patch.yml`:往 composition 插入一行。**作用域包名必须加引号**,否则 `dsh web` 启动解析补丁崩溃:
 
@@ -138,7 +143,7 @@ npm publish            # 账号开 2FA 时,需输入一次性验证码(OTP)
 
 - `prepublishOnly: npm run build` 会自动重新构建,无需手动先跑。
 - 账号开启 2FA 后 `npm publish` 会要求 OTP(30 秒过期,不适合转交别人代跑)。
-- 版本号保持三处同步:`package.json` / `dsh.plugin.json` / `manifest.json`(CHANGELOG 同步记)。
+- 版本号只需改 `package.json`(CHANGELOG 同步记);0.2.2 起 `dsh.plugin.json` / `manifest.json` 已无消费者,已删除。
 
 ## 五、GitHub 提交身份 / Commit identity
 
@@ -255,4 +260,4 @@ const { t } = useLocale('dsh-workspace-explorer')   // 命名空间唯一,避免
 - **v0.4.0** — 面板从 details 列抽屉改为**浮动弹窗**,入口移到会话头部文件树图标;位置实时测量在 header 与 composer 之间;空占位顶掉旧侧边栏按钮;不占用壳的 details 列。
 - **v0.5.0** — **M1 读路径完成**:多选批量插入(Shift/⌘ + 底部操作条)、目录拖拽插入限层紧凑目录树(`/dsh-we/api/tree`)、分页全量预览(peek 支持 offset/limit/whole,≤4MB 整读精确行数、大文件块扫描、二进制 8KB 嗅探);动态版同步(`ws-tree.tree` RPC,>8MB 走 tooLarge 降级)。
 - **v0.5.1** — 会话头部入口升级为**「功能名称 + 图标」胶囊**(对标 DSH 原生 Session log 下载按钮:描边圆角、名称 + 13px 文件夹图标、激活态高亮);原生 + 动态双份同步,新增 `drawer.label` 词典键;演示页重构为当前产品形态并重录 GIF(多选/目录拖拽/分页预览/设置)。
-- **npm 版本同步**:每版同步更新 `package.json` / `dsh.plugin.json` / `manifest.json` / `CHANGELOG.md` 四处。
+- **npm 版本同步**:每版同步更新 `package.json` / `CHANGELOG.md` 两处(清单已合并进 `package.json`)。

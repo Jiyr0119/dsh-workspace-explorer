@@ -107,7 +107,7 @@ ls -la ~/.dsh/profiles/dev/node_modules/@jiyr0119/dsh-workspace-explorer
 
 ```bash
 # 1. 升级版本号
-# package.json 和 dsh.plugin.json 中的 version 同步修改
+# 只改 package.json 的 version(插件清单已合并进 package.json)
 
 # 2. 运行测试
 npm test
@@ -185,7 +185,7 @@ pnpm install
 /path/to/local/project/
 ├── src/                          # 源码
 ├── lib/                          # 构建产物（DSH 实际加载的）
-├── dsh.plugin.json               # 插件配置
+├── package.json                  # 清单:dsh.bundle.patch / dsh.client / engines.dsh
 └── package.json
 ```
 

@@ -76,7 +76,7 @@ git push origin v0.1.0
 
 ```bash
 # 每次发布前:验证(见 §0.5)→ bump 版本 → 构建 → 发布
-npm version patch -m "chore: v0.3.x"     # 或手动改 package.json / dsh.plugin.json / manifest.json
+npm version patch -m "chore: v0.3.x"     # 或手动改 package.json 的 version
 npm run build
 npm publish                              # 账号开 2FA 时需输入一次性验证码(OTP)
 git add .
