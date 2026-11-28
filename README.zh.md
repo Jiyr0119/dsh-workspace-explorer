@@ -84,7 +84,7 @@ dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 
 > ⚠️ **常见误解**:收录本身不会自动安装任何东西 —— 用户仍需点安装。方式一安装后即出现完整 UI(原生 bundle,v0.4.0+ 已验证 `dsh plugin add` 干净安装、无启动报错)。
 
-详细步骤见 [`docs/install.md`](./docs/install.md)。
+详细步骤见 [`docs/install.md`](./docs/install.md);后续线路见 [`ROADMAP.md`](./ROADMAP.md)(平台收尾 → Host 一等 Remote → 与内置能力互补)。
 
 ### 使用
 

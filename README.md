@@ -88,7 +88,7 @@ A *dynamic Cordis plugin*: no build step, no config changes — useful for quick
 
 > ⚠️ **Common misconception**: a listing alone never auto-installs anything — users still click install. With Way 1 the full UI now appears after install (native bundle, v0.4.0+ verified with a clean `dsh plugin add` — no boot errors).
 
-See [`docs/install.md`](./docs/install.md) for details.
+See [`docs/install.md`](./docs/install.md) for details, and [`ROADMAP.md`](./ROADMAP.md) for where the plugin is going next (platform finish → host as a first-class Remote → compose with the built-ins).
 
 ### Usage
 
