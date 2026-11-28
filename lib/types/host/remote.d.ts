@@ -74,10 +74,18 @@ export interface WriteResult {
 export interface ContentSearchRequest {
     /** 面板当前根目录(绝对路径)。 */
     root: string;
-    /** 查询串(大小写不敏感的子串)。 */
+    /** 查询串(大小写不敏感的子串);trim 后非空、≤ 200 字符。 */
     query: string;
-    /** 额外跳过的目录名(面板「隐藏噪声目录」开关)。 */
+    /** 额外跳过的目录名(面板「隐藏噪声目录」开关);最多 100 项、每项 ≤ 256 字符。 */
     ignore?: readonly string[];
+    /** 单次最多返回的命中行;只能收紧,超过服务端上限会被钳到 `SEARCH_MAX_HITS`。 */
+    maxHits?: number;
+    /** 单次最多扫描的文件数;达到即终止 rg 并置 `truncated`,上限 `SEARCH_MAX_FILES`。 */
+    maxFiles?: number;
+    /** 跳过大于该字节数的文件;上限 `SEARCH_MAX_FILE_BYTES`。 */
+    maxFileBytes?: number;
+    /** 单文件最多返回的命中行;上限 `SEARCH_MAX_PER_FILE`。 */
+    maxPerFile?: number;
     /** 当前 Session id:用于把该 Session 的 cwd 加入允许根目录。 */
     sessionId?: string;
 }
@@ -140,10 +148,20 @@ export declare function versionOf(info: {
 }): string;
 /**
  * 校验一次写入请求的字段形状(SRC 回退不做类型校验,这里是唯一兜底)。
- * @throws RemoteError(`workspace-explorer/bad-request`) 字段缺失或类型不对。
+ *
+ * 在碰文件系统之前拒绝:非对象请求、空/NUL/超长路径、非字符串内容、超 8MB
+ * 内容、非法 `expectedSize`/`expectedVersion`/`sessionId`。失败都带
+ * `workspace-explorer/bad-request`;体积超限沿用既有 `workspace-explorer/too-large`。
+ *
+ * @throws RemoteError(`workspace-explorer/bad-request` | `workspace-explorer/too-large`) 字段缺失、类型不对或超出上限。
  */
 export declare function parseWriteRequest(raw: unknown): WriteRequest;
-/** 校验一次内容搜索请求的字段形状。 */
+/**
+ * 校验一次内容搜索请求的字段形状:非空查询(trim 后 ≤ 200 字符)、有界忽略
+ * 目录名、可调上限(只能收紧到服务端上限)。未给出的上限保持默认值。
+ *
+ * @throws RemoteError(`workspace-explorer/bad-request`) 字段缺失、类型不对或超出上限。
+ */
 export declare function parseContentSearchRequest(raw: unknown): ContentSearchRequest;
 /**
  * 写入一个工作区文件(纯函数,便于单元测试)。

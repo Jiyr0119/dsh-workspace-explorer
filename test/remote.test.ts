@@ -113,13 +113,46 @@ describe('parseWriteRequest / parseContentSearchRequest', () => {
     expect(() => parseContentSearchRequest({ root: '/ws' })).toThrowError(/contentSearch.query/)
   })
 
-  it('keeps valid optional fields and drops malformed ones', () => {
+  it('keeps valid optional fields, trims the query and drops unknown fields', () => {
     expect(parseWriteRequest({
       root: '/ws', rel: 'a.txt', content: 'x', expectedSize: 3, expectedVersion: 'v', sessionId: 's1', extra: true,
     })).toEqual({ root: '/ws', rel: 'a.txt', content: 'x', expectedSize: 3, expectedVersion: 'v', sessionId: 's1' })
-    expect(parseWriteRequest({ root: '/ws', rel: 'a', content: '', expectedSize: Number.NaN })).toEqual({ root: '/ws', rel: 'a', content: '' })
-    expect(parseContentSearchRequest({ root: '/ws', query: 'q', ignore: ['node_modules', 7, ''], sessionId: 's' }))
+    expect(parseContentSearchRequest({ root: '/ws', query: ' q ', ignore: ['node_modules'], sessionId: 's' }))
       .toEqual({ root: '/ws', query: 'q', ignore: ['node_modules'], sessionId: 's' })
+  })
+
+  it('rejects malformed or hostile write fields with a typed error', () => {
+    const codeOf = (fn: () => unknown): string => {
+      try { fn() } catch (error) { return (error as { code?: string }).code ?? 'no-code' }
+      return 'no-throw'
+    }
+    expect(codeOf(() => parseWriteRequest({ root: '/ws', rel: 'a\0b', content: 'x' }))).toBe('workspace-explorer/bad-request')
+    expect(() => parseWriteRequest({ root: '/ws', rel: 'x'.repeat(4097), content: 'x' })).toThrowError(/at most 4096/)
+    expect(() => parseWriteRequest({ root: '/ws', rel: '', content: 'x' })).toThrowError(/write.rel/)
+    expect(() => parseWriteRequest({ root: '  ', rel: 'a', content: 'x' })).toThrowError(/write.root/)
+    expect(() => parseWriteRequest({ root: '/ws', rel: 'a', content: 'x', expectedSize: Number.NaN })).toThrowError(/write.expectedSize/)
+    expect(() => parseWriteRequest({ root: '/ws', rel: 'a', content: 'x', expectedSize: -1 })).toThrowError(/write.expectedSize/)
+    expect(() => parseWriteRequest({ root: '/ws', rel: 'a', content: 'x', expectedSize: 1.5 })).toThrowError(/write.expectedSize/)
+    expect(() => parseWriteRequest({ root: '/ws', rel: 'a', content: 'x', expectedVersion: 3 })).toThrowError(/write.expectedVersion/)
+    expect(codeOf(() => parseWriteRequest({ root: '/ws', rel: 'a', content: 'x'.repeat(WRITE_MAX_BYTES + 1) })))
+      .toBe('workspace-explorer/too-large')
+  })
+
+  it('rejects blank/oversized queries and invalid search caps', () => {
+    expect(() => parseContentSearchRequest({ root: '/ws', query: '   ' })).toThrowError(/contentSearch.query/)
+    expect(() => parseContentSearchRequest({ root: '/ws', query: 'x'.repeat(201) })).toThrowError(/at most 200/)
+    expect(() => parseContentSearchRequest({ root: '/ws', query: 'q', maxHits: 0 })).toThrowError(/contentSearch.maxHits/)
+    expect(() => parseContentSearchRequest({ root: '/ws', query: 'q', maxFiles: Number.POSITIVE_INFINITY })).toThrowError(/contentSearch.maxFiles/)
+    expect(() => parseContentSearchRequest({ root: '/ws', query: 'q', ignore: ['ok', 7] })).toThrowError(/contentSearch.ignore/)
+    expect(() => parseContentSearchRequest({ root: '/ws', query: 'q', ignore: ['x'.repeat(257)] })).toThrowError(/at most 256/)
+    expect(() => parseContentSearchRequest({
+      root: '/ws', query: 'q', ignore: Array.from({ length: 101 }, (_value, index) => `d${String(index)}`),
+    })).toThrowError(/at most 100 entries/)
+  })
+
+  it('clamps caller-supplied search caps to the server bounds', () => {
+    expect(parseContentSearchRequest({ root: '/ws', query: 'q', maxHits: 999, maxFiles: 7, maxFileBytes: 9 * 1024 * 1024, maxPerFile: 99 }))
+      .toEqual({ root: '/ws', query: 'q', maxHits: 100, maxFiles: 7, maxFileBytes: 1024 * 1024, maxPerFile: 3 })
   })
 })
 

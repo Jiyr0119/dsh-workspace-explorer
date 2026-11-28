@@ -63,7 +63,7 @@ built-ins → remove duplication.
 
 > 主题:现在 `write` 与 `content search` 仍走自建 HTTP 路由,只能靠 Origin/CSRF 门禁兜底。
 > 把它们做成 **Typert Remote 方法**,由平台网关负责 Peer、授权、参数校验与取消。
-> 进度:第 1–4 项已落地(未发版);第 5 项(远程 Host 真机)待验证。Spike 结论见
+> 进度:第 1–4 项已落地(未发版);第 5 项仍**未验证 / needs a remote host**。Spike 结论见
 > [`docs/native-package.md`](./docs/native-package.md)。
 
 | # | 工作项 | 依据 | 验收 | 规模 |
@@ -72,7 +72,7 @@ built-ins → remove duplication.
 | 2 ✅ | `workspaceExplorer.write(request)` | 平台无写入 API(明确"不提供修改操作") | 保存走 Remote;原子替换、越界/符号链接/8MB/冲突全部保留稳定错误码 | M |
 | 3 ✅ | `workspaceExplorer.contentSearch(request)` 改 `dsh-util-ripgrep` | `@deepseek-ai/dsh-util-ripgrep` 提供打包 ripgrep;原先是 `node:fs` 逐行扫描 | 有界、可取消(终止 rg)、噪声目录跳过、隐藏文件可搜;结果形状不变 | M |
 | 4 ✅ | **删除全部 `/dsh-we/api/*` 与请求门禁/白名单** | 删除后不再有绕过 Peer 的入口 | 路由表为空;`createRoutes`/`guardRequest`/`staysInsideRoot` 等随之下线;`test/routes.test.ts` 改为 `test/remote.test.ts` 契约/安全测试 | M |
-| 5 | **跨 Host 可用性**:验证在 Remote(远程 workspace)场景下仍可用 | Remote session 是平台一等场景 | 远程 Host 上列举/读/写/搜索全部正常(需要一台远程 Host 真机) | S |
+| 5 ⏳ | **跨 Host 可用性**:验证在 Remote(远程 workspace)场景下仍可用 · **未验证 / needs a remote host** | Remote session 是平台一等场景 | 远程 Host 上列举/读/写/搜索全部正常(**尚未验证,需要一台远程 Host 真机**) | S |
 
 **收益**:攻击面归零、权限与审计统一、天然支持远程 Host;行数减少(约 −300 行自建守卫生成器)。
 
@@ -112,6 +112,7 @@ built-ins → remove duplication.
 |---|---|---|
 | **DSH 升级节奏** | 每个 rc 发布后 24h 内跑一遍 | ①读 `docs/upgrade-guide` 与本次相关的条目;②核三件套:`engines.dsh` / `dsh.client.inject` 行名 / 槽位与 keyed key;③真机跑 smoke;④必要时发 `next` 预发布 |
 | **真机/端到端** | 补上目前缺的一环 | 用浏览器自动化走:打开 tab → 展开 → 预览 → 插入 → 右键菜单 → 编辑保存;截图对比作为视觉回归基线 |
+| **端到端缺口** | 0.13 / 0.14 均无浏览器 e2e | 两版只有单元用例 + `typecheck`/`build`,面板交互与保存流程尚未真机验证(未验证 / not yet verified) |
 | **CI 加固** | actions 升 v5(Node 20 告警);加 Node 24(DSH 要求 ≥24.9);加 `npm pack` 内容校验;加 DSH 兼容矩阵(rc 前一个版本 + 当前) | 现在只跑 install/test/typecheck/build |
 | **构建卫生** | 处理 tsdown 弃用告警(`external`/`noExternal` → `deps.neverBundle`/`alwaysBundle`);保持产物可复现 | 已在 0.12.0 修掉 class map 顺序与清空 `lib/types` 两个坑 |
 | **历史产物** | `dynamic/`(零构建粘贴版)冻结并从 `files` 移除,或彻底删除 | 它停在 0.2.0 实现,已不能代表插件行为 |

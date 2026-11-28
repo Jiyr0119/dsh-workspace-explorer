@@ -14,7 +14,10 @@
  * `tsconfig.host.json` + `packages/` 布局,见 ROADMAP 0.14 spike),因此网关走
  * **SRC 反射回退**:它只校验参数是 JSON 安全值,不校验业务类型。所以每个方法
  * **自己**做完整的入参校验——这正是原先 `guardRequest`/`rejectRoot`/
- * `staysInsideRoot` 那层守卫的替代品,也是安全边界。
+ * `staysInsideRoot` 那层守卫的替代品,也是安全边界。0.14.1 起校验是严格的:
+ * 字段出现过就必须合法(路径非空/无 NUL/≤4096,查询 trim 后非空且 ≤200,
+ * 上限为正整数且只能收紧),否则抛 `workspace-explorer/bad-request`,不再
+ * 静默丢弃畸形字段。
  *
  * 路径安全仍然保留原先的三层:
  * 1. 根目录白名单:只允许宿主已登记的工作区、部署 workspace 根、或本次调用的
@@ -30,10 +33,25 @@ import type { Context } from '@deepseek-ai/cordis'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { searchContent, type ContentSearchResult, type SearchOptions } from './search'
+import {
+  SEARCH_MAX_FILE_BYTES, SEARCH_MAX_FILES, SEARCH_MAX_HITS, SEARCH_MAX_PER_FILE,
+  searchContent, type ContentSearchResult, type SearchOptions,
+} from './search'
 
 /** 单次写入上限:超过即拒绝(原 `WRITE_MAX_BYTES`,防止一次调用把宿主内存/磁盘打满)。 */
 export const WRITE_MAX_BYTES = 8 * 1024 * 1024
+
+/** 路径类字段(根目录 / 相对路径)的字符数上限:病态输入在进入 fs 之前就被拒绝。 */
+const PATH_MAX_CHARS = 4096
+
+/** 查询串(trim 后)的字符数上限。 */
+const QUERY_MAX_CHARS = 200
+
+/** 额外忽略目录名的字符数上限。 */
+const EXCLUDED_NAME_MAX_CHARS = 256
+
+/** 额外忽略目录的最大条目数。 */
+const EXCLUDED_MAX_ENTRIES = 100
 
 /** Remote 命名空间 / Cordis 服务键。 */
 export const EXPLORER_NAMESPACE = 'workspaceExplorer'
@@ -92,10 +110,18 @@ export interface WriteResult {
 export interface ContentSearchRequest {
   /** 面板当前根目录(绝对路径)。 */
   root: string
-  /** 查询串(大小写不敏感的子串)。 */
+  /** 查询串(大小写不敏感的子串);trim 后非空、≤ 200 字符。 */
   query: string
-  /** 额外跳过的目录名(面板「隐藏噪声目录」开关)。 */
+  /** 额外跳过的目录名(面板「隐藏噪声目录」开关);最多 100 项、每项 ≤ 256 字符。 */
   ignore?: readonly string[]
+  /** 单次最多返回的命中行;只能收紧,超过服务端上限会被钳到 `SEARCH_MAX_HITS`。 */
+  maxHits?: number
+  /** 单次最多扫描的文件数;达到即终止 rg 并置 `truncated`,上限 `SEARCH_MAX_FILES`。 */
+  maxFiles?: number
+  /** 跳过大于该字节数的文件;上限 `SEARCH_MAX_FILE_BYTES`。 */
+  maxFileBytes?: number
+  /** 单文件最多返回的命中行;上限 `SEARCH_MAX_PER_FILE`。 */
+  maxPerFile?: number
   /** 当前 Session id:用于把该 Session 的 cwd 加入允许根目录。 */
   sessionId?: string
 }
@@ -222,40 +248,91 @@ export function versionOf(info: { size: number; mtimeMs: number }): string {
   return `${String(info.size)}:${String(Math.trunc(info.mtimeMs))}`
 }
 
-/** 读取请求里的字符串字段;缺失或类型不对返回 undefined。 */
-function optionalString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined
+/** 构造 `bad-request` 错误(字段名可选,便于客户端定位)。 */
+function badRequest(message: string, field?: string): RemoteError {
+  return new RemoteError('workspace-explorer/bad-request', message, field === undefined ? {} : { field })
 }
 
-/** 读取可选数字(有限非负);其他值忽略,而非让整次调用崩掉。 */
-function optionalNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+/** 校验请求体是非 null、非数组的对象。 */
+function requestRecord(raw: unknown, label: string): Record<string, unknown> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw badRequest(`${label} requires a request object`)
+  }
+  return raw as Record<string, unknown>
+}
+
+/** 必填路径字段:非空、不含 NUL、长度有界。包含性/符号链接属于安全层,不在这里判断。 */
+function requiredPath(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.trim() === '') throw badRequest(`${field} must be a non-empty string`, field)
+  if (value.includes('\0')) throw badRequest(`${field} must not contain NUL`, field)
+  if (value.length > PATH_MAX_CHARS) throw badRequest(`${field} must be at most ${String(PATH_MAX_CHARS)} characters`, field)
+  return value
+}
+
+/** 可选字符串字段:出现过就必须是字符串(不再静默丢弃类型错误)。 */
+function optionalStringField(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw badRequest(`${field} must be a string`, field)
+  return value
+}
+
+/** 可选非负整数字段:出现过就必须是有限非负整数。 */
+function optionalCount(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw badRequest(`${field} must be a finite non-negative integer`, field)
+  }
+  return value
+}
+
+/** 可选上限字段:必须是正整数,并按服务端上限收窄(请求只能收紧,不能放宽)。 */
+function optionalLimit(value: unknown, field: string, cap: number): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw badRequest(`${field} must be a finite positive integer`, field)
+  }
+  return Math.min(value, cap)
+}
+
+/** 额外忽略目录名列表:非空字符串数组,单项长度与条目总数都有界。 */
+function optionalExcludedNames(value: unknown, field: string): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw badRequest(`${field} must be an array of directory names`, field)
+  if (value.length > EXCLUDED_MAX_ENTRIES) {
+    throw badRequest(`${field} must contain at most ${String(EXCLUDED_MAX_ENTRIES)} entries`, field)
+  }
+  return value.map((entry, index) => {
+    if (typeof entry !== 'string' || entry.trim() === '') throw badRequest(`${field}[${String(index)}] must be a non-empty string`, field)
+    if (entry.includes('\0')) throw badRequest(`${field}[${String(index)}] must not contain NUL`, field)
+    if (entry.length > EXCLUDED_NAME_MAX_CHARS) {
+      throw badRequest(`${field}[${String(index)}] must be at most ${String(EXCLUDED_NAME_MAX_CHARS)} characters`, field)
+    }
+    return entry
+  })
 }
 
 /**
  * 校验一次写入请求的字段形状(SRC 回退不做类型校验,这里是唯一兜底)。
- * @throws RemoteError(`workspace-explorer/bad-request`) 字段缺失或类型不对。
+ *
+ * 在碰文件系统之前拒绝:非对象请求、空/NUL/超长路径、非字符串内容、超 8MB
+ * 内容、非法 `expectedSize`/`expectedVersion`/`sessionId`。失败都带
+ * `workspace-explorer/bad-request`;体积超限沿用既有 `workspace-explorer/too-large`。
+ *
+ * @throws RemoteError(`workspace-explorer/bad-request` | `workspace-explorer/too-large`) 字段缺失、类型不对或超出上限。
  */
 export function parseWriteRequest(raw: unknown): WriteRequest {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new RemoteError('workspace-explorer/bad-request', 'write requires a request object', {})
+  const value = requestRecord(raw, 'write')
+  const root = requiredPath(value.root, 'write.root')
+  const rel = requiredPath(value.rel, 'write.rel')
+  if (typeof value.content !== 'string') throw badRequest('write.content must be a string', 'write.content')
+  const content = value.content
+  const size = Buffer.byteLength(content, 'utf-8')
+  if (size > WRITE_MAX_BYTES) {
+    throw new RemoteError('workspace-explorer/too-large', `content is ${String(size)} bytes; the cap is ${String(WRITE_MAX_BYTES)}`, { size, limit: WRITE_MAX_BYTES })
   }
-  const value = raw as Record<string, unknown>
-  const root = optionalString(value.root)
-  const rel = optionalString(value.rel)
-  const content = optionalString(value.content)
-  if (root === undefined || root === '') {
-    throw new RemoteError('workspace-explorer/bad-request', 'write.root must be a non-empty string', { field: 'root' })
-  }
-  if (rel === undefined) {
-    throw new RemoteError('workspace-explorer/bad-request', 'write.rel must be a string', { field: 'rel' })
-  }
-  if (content === undefined) {
-    throw new RemoteError('workspace-explorer/bad-request', 'write.content must be a string', { field: 'content' })
-  }
-  const expectedSize = optionalNumber(value.expectedSize)
-  const expectedVersion = optionalString(value.expectedVersion)
-  const sessionId = optionalString(value.sessionId)
+  const expectedSize = optionalCount(value.expectedSize, 'write.expectedSize')
+  const expectedVersion = optionalStringField(value.expectedVersion, 'write.expectedVersion')
+  const sessionId = optionalStringField(value.sessionId, 'write.sessionId')
   return {
     root, rel, content,
     ...(expectedSize === undefined ? {} : { expectedSize }),
@@ -264,25 +341,36 @@ export function parseWriteRequest(raw: unknown): WriteRequest {
   }
 }
 
-/** 校验一次内容搜索请求的字段形状。 */
+/**
+ * 校验一次内容搜索请求的字段形状:非空查询(trim 后 ≤ 200 字符)、有界忽略
+ * 目录名、可调上限(只能收紧到服务端上限)。未给出的上限保持默认值。
+ *
+ * @throws RemoteError(`workspace-explorer/bad-request`) 字段缺失、类型不对或超出上限。
+ */
 export function parseContentSearchRequest(raw: unknown): ContentSearchRequest {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new RemoteError('workspace-explorer/bad-request', 'contentSearch requires a request object', {})
+  const value = requestRecord(raw, 'contentSearch')
+  const root = requiredPath(value.root, 'contentSearch.root')
+  if (typeof value.query !== 'string') throw badRequest('contentSearch.query must be a string', 'contentSearch.query')
+  const query = value.query.trim()
+  if (query === '') throw badRequest('contentSearch.query must not be blank', 'contentSearch.query')
+  if (query.length > QUERY_MAX_CHARS) {
+    throw badRequest(`contentSearch.query must be at most ${String(QUERY_MAX_CHARS)} characters`, 'contentSearch.query')
   }
-  const value = raw as Record<string, unknown>
-  const root = optionalString(value.root)
-  const query = optionalString(value.query)
-  if (root === undefined || root === '') {
-    throw new RemoteError('workspace-explorer/bad-request', 'contentSearch.root must be a non-empty string', { field: 'root' })
+  const ignore = optionalExcludedNames(value.ignore, 'contentSearch.ignore')
+  const maxHits = optionalLimit(value.maxHits, 'contentSearch.maxHits', SEARCH_MAX_HITS)
+  const maxFiles = optionalLimit(value.maxFiles, 'contentSearch.maxFiles', SEARCH_MAX_FILES)
+  const maxFileBytes = optionalLimit(value.maxFileBytes, 'contentSearch.maxFileBytes', SEARCH_MAX_FILE_BYTES)
+  const maxPerFile = optionalLimit(value.maxPerFile, 'contentSearch.maxPerFile', SEARCH_MAX_PER_FILE)
+  const sessionId = optionalStringField(value.sessionId, 'contentSearch.sessionId')
+  return {
+    root, query,
+    ...(ignore === undefined ? {} : { ignore }),
+    ...(maxHits === undefined ? {} : { maxHits }),
+    ...(maxFiles === undefined ? {} : { maxFiles }),
+    ...(maxFileBytes === undefined ? {} : { maxFileBytes }),
+    ...(maxPerFile === undefined ? {} : { maxPerFile }),
+    ...(sessionId === undefined ? {} : { sessionId }),
   }
-  if (query === undefined) {
-    throw new RemoteError('workspace-explorer/bad-request', 'contentSearch.query must be a string', { field: 'query' })
-  }
-  const ignore = Array.isArray(value.ignore)
-    ? value.ignore.filter((entry): entry is string => typeof entry === 'string' && entry !== '')
-    : undefined
-  const sessionId = optionalString(value.sessionId)
-  return { root, query, ...(ignore === undefined ? {} : { ignore }), ...(sessionId === undefined ? {} : { sessionId }) }
 }
 
 /**
@@ -449,7 +537,13 @@ export class WorkspaceExplorerService extends TypertRemoteService {
     if (subprocess === undefined) {
       throw new RemoteError('workspace-explorer/search-unavailable', 'the host has no subprocess service; content search is unavailable', {})
     }
-    const options: SearchOptions = {}
+    // 请求里的上限只能收紧:parse 阶段已钳到服务端上限,这里原样下传。
+    const options: SearchOptions = {
+      maxHits: parsed.maxHits,
+      maxFiles: parsed.maxFiles,
+      maxFileBytes: parsed.maxFileBytes,
+      maxPerFile: parsed.maxPerFile,
+    }
     const result = await searchContent(subprocess, parsed.root, { root: parsed.root, query: parsed.query, ...(parsed.ignore === undefined ? {} : { ignore: parsed.ignore }) }, options, signal)
     if (!result.ok) {
       throw new RemoteError('workspace-explorer/search-failed', result.error ?? 'content search failed', { reason: result.error })

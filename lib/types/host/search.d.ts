@@ -34,6 +34,17 @@ export interface ContentSearchRequest {
     ignore?: readonly string[];
 }
 /**
+ * 命中上限(超出置 truncated,并终止子进程)。
+ * 导出给 Remote 入参校验做上限收窄(请求只能收紧,不能放宽)。
+ */
+export declare const SEARCH_MAX_HITS = 100;
+/** 单次最多扫描的文件数(达到上限即终止 rg,置 truncated)。 */
+export declare const SEARCH_MAX_FILES = 4000;
+/** 跳过大于 1MB 的文件。 */
+export declare const SEARCH_MAX_FILE_BYTES: number;
+/** 单文件最多返回命中行。 */
+export declare const SEARCH_MAX_PER_FILE = 3;
+/**
  * 内容搜索永远跳过的目录名。
  *
  * 与目录树/旧搜索一致:即使用户在树里关闭了噪声过滤,也不爬 `node_modules` 等。
@@ -67,6 +78,13 @@ export declare function parseRgMatchLine(record: string): {
     line: number;
     text: string;
 } | null;
+/**
+ * 从一行 rg --json 输出中取出 begin 记录的文件路径;非 begin 记录返回 null。
+ *
+ * `--json` 对每个被搜索的文件都发一条 begin(包括零命中的文件),所以它是
+ * 「已扫描文件数」的流式计数器:达到 `maxFiles` 时据此终止 rg。
+ */
+export declare function parseRgBeginLine(record: string): string | null;
 /** 从 rg --json 的 summary 记录里取 stats(结构子集)。 */
 export declare function parseRgSummaryLine(record: string): {
     scanned: number;

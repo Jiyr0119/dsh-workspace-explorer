@@ -4,6 +4,7 @@
  * 0.14 把原先的 `node:fs` 逐行扫描换成平台的 `@deepseek-ai/dsh-util-ripgrep`:
  * - 由宿主 `ctx.subprocess` 提供进程能力,ripgrep 二进制由平台解析(不联网、不用系统 rg);
  * - 有界:命中数 / 单文件命中数 / 单文件大小 / 扫描文件数 / 超时,任一超限置 `truncated`;
+ *   扫描文件数一到上限就终止 rg(不再让 rg 空跑),已解析的命中照常返回;
  * - 可取消:调用方的 `AbortSignal` 直接终止子进程;
  * - 行为与旧扫描保持一致:大小写不敏感的子串匹配、隐藏文件可搜、噪声目录永远跳过、
  *   命中行给出片段窗口(`text` + 相对片段的 `start`/`end`)。
@@ -54,14 +55,17 @@ export interface ContentSearchRequest {
   ignore?: readonly string[]
 }
 
-/** 命中上限(超出置 truncated,并终止子进程)。 */
-const SEARCH_MAX_HITS = 100
-/** 单次最多扫描的文件数(超出置 truncated)。 */
-const SEARCH_MAX_FILES = 4000
+/**
+ * 命中上限(超出置 truncated,并终止子进程)。
+ * 导出给 Remote 入参校验做上限收窄(请求只能收紧,不能放宽)。
+ */
+export const SEARCH_MAX_HITS = 100
+/** 单次最多扫描的文件数(达到上限即终止 rg,置 truncated)。 */
+export const SEARCH_MAX_FILES = 4000
 /** 跳过大于 1MB 的文件。 */
-const SEARCH_MAX_FILE_BYTES = 1024 * 1024
+export const SEARCH_MAX_FILE_BYTES = 1024 * 1024
 /** 单文件最多返回命中行。 */
-const SEARCH_MAX_PER_FILE = 3
+export const SEARCH_MAX_PER_FILE = 3
 /** 搜索进程硬超时:rg 本身很快,超时视为装配/磁盘故障而不是继续拖住一次 UI 搜索。 */
 const SEARCH_TIMEOUT_MS = 15_000
 /** 命中行片段:匹配点前保留字符数。 */
@@ -172,6 +176,33 @@ export function parseRgMatchLine(record: string): { rel: string; line: number; t
   return { rel, line, text: raw.replace(/\r?\n$/u, '') }
 }
 
+/** rg --json 的一条 begin 记录(每个被搜索的文件一条,先于该文件的 match 记录)。 */
+interface RgBeginRecord {
+  type: 'begin'
+  data: { path?: { text?: string } }
+}
+
+/**
+ * 从一行 rg --json 输出中取出 begin 记录的文件路径;非 begin 记录返回 null。
+ *
+ * `--json` 对每个被搜索的文件都发一条 begin(包括零命中的文件),所以它是
+ * 「已扫描文件数」的流式计数器:达到 `maxFiles` 时据此终止 rg。
+ */
+export function parseRgBeginLine(record: string): string | null {
+  if (!record.includes('"type":"begin"')) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(record)
+  } catch {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object') return null
+  const value = parsed as Partial<RgBeginRecord>
+  if (value.type !== 'begin' || value.data === undefined) return null
+  const rel = value.data.path?.text
+  return typeof rel === 'string' && rel !== '' ? rel : null
+}
+
 /** 从 rg --json 的 summary 记录里取 stats(结构子集)。 */
 export function parseRgSummaryLine(record: string): { scanned: number } | null {
   if (!record.includes('"type":"summary"')) return null
@@ -209,18 +240,38 @@ export type RipgrepLauncher = (
 
 /**
  * 在一个已有子进程句柄上读取匹配行,按上限提前终止。
+ *
+ * 文件数上限不再只在事后看 summary:按 rg 的 begin 记录(每个被搜索文件一条)
+ * 流式计数,一到 `maxFiles` 就返回 false 让 `readRipgrepLines` 终止子进程;
+ * 仍保留「summary.searches 超限也置 truncated」作兜底。
+ *
  * @returns 命中、扫描数、是否截断。
  */
 async function collectMatches(
   handle: SubprocessHandle,
   needle: string,
   limits: ResolvedSearchLimits,
-): Promise<{ hits: SearchHit[]; scanned: number; truncated: boolean }> {
+): Promise<{ hits: SearchHit[]; scanned: number; truncated: boolean; stopped: boolean }> {
   const hits: SearchHit[] = []
+  /** 已消费的文件(优先按 begin 记录计数;没有 begin 记录的流退化为按命中路径计数)。 */
+  const files = new Set<string>()
   let scanned = 0
   let perFile = 0
   let lastRel = ''
   let stoppedByHits = false
+  let stoppedByFiles = false
+
+  /** 记一个已扫描文件;`false` 表示已到 `maxFiles`,消费方应终止 rg。 */
+  const consumeFile = (rel: string): boolean => {
+    if (files.has(rel)) return true
+    if (files.size >= limits.maxFiles) {
+      stoppedByFiles = true
+      return false
+    }
+    files.add(rel)
+    return true
+  }
+
   let run: Awaited<ReturnType<typeof readRipgrepLines>>
   try {
     run = await readRipgrepLines(handle, '\n', (record) => {
@@ -229,8 +280,11 @@ async function collectMatches(
         scanned = summary.scanned
         return true
       }
+      const begin = parseRgBeginLine(record)
+      if (begin !== null) return consumeFile(begin)
       const match = parseRgMatchLine(record)
       if (match === null) return true
+      if (!consumeFile(match.rel)) return false
       if (match.rel !== lastRel) {
         lastRel = match.rel
         perFile = 0
@@ -254,8 +308,10 @@ async function collectMatches(
     handle.terminate()
     throw error
   }
-  const truncated = run.stopped || stoppedByHits || (scanned > 0 && scanned > limits.maxFiles)
-  return { hits, scanned, truncated }
+  // rg 的 --stats summary 只在正常跑完时出现;提前终止时用已消费文件数当 scanned。
+  const observed = scanned > 0 ? scanned : files.size
+  const truncated = run.stopped || stoppedByHits || stoppedByFiles || (observed > 0 && observed > limits.maxFiles)
+  return { hits, scanned: observed, truncated, stopped: run.stopped }
 }
 
 /** 把子进程退出事实翻译成可读诊断。 */
@@ -307,7 +363,7 @@ export async function searchContent(
       if (timeout.signal.aborted) return { ok: false, error: 'search-timeout', hits: [], scanned: 0, truncated: true }
       return { ok: false, error: error instanceof Error ? error.message : String(error), hits: [], scanned: 0, truncated: false }
     }
-    let collected = { hits: [] as SearchHit[], scanned: 0, truncated: false }
+    let collected = { hits: [] as SearchHit[], scanned: 0, truncated: false, stopped: false }
     try {
       collected = await collectMatches(handle, needle, limits)
     } catch (error) {
@@ -317,7 +373,9 @@ export async function searchContent(
     }
     const stderr = handle.collected?.stderr?.readFrom?.(0)?.text?.trim?.() ?? ''
     const run = await Promise.resolve(handle.done)
-    const failure = outcomeFailure(run, stderr)
+    // 消费方主动终止(命中/文件数上限)时,退出信号是我们自己 terminate 造成的:
+    // 不算失败,否则「有界早停」会变成 ok:false。其它退出照旧分类。
+    const failure = collected.stopped ? null : outcomeFailure(run, stderr)
     if (failure !== null) {
       return { ok: false, error: failure, hits: collected.hits, scanned: collected.scanned, truncated: collected.truncated }
     }

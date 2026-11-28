@@ -7,8 +7,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  SEARCH_ALWAYS_IGNORED, buildSearchArgv, parseRgMatchLine, parseRgSummaryLine, resolveSearchLimits, searchContent,
-  snippetFor,
+  SEARCH_ALWAYS_IGNORED, buildSearchArgv, parseRgBeginLine, parseRgMatchLine, parseRgSummaryLine, resolveSearchLimits,
+  searchContent, snippetFor,
 } from '../src/host/search'
 import type { RipgrepLauncher } from '../src/host/search'
 import type { SubprocessHandle, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
@@ -24,6 +24,11 @@ function matchRecord(path: string, line: number, text: string): string {
 /** 一条 rg --json 的 summary 记录。 */
 function summaryRecord(searches: number): string {
   return JSON.stringify({ type: 'summary', data: { stats: { searches } } })
+}
+
+/** 一条 rg --json 的 begin 记录(每个被搜索文件一条,先于该文件的 match 记录)。 */
+function beginRecord(path: string): string {
+  return JSON.stringify({ type: 'begin', data: { path: { text: path } } })
 }
 
 /** 假 rg 句柄。 */
@@ -122,6 +127,12 @@ describe('parseRgMatchLine / parseRgSummaryLine', () => {
     expect(parseRgSummaryLine(summaryRecord(42))).toEqual({ scanned: 42 })
     expect(parseRgSummaryLine(matchRecord('a', 1, 'x'))).toBeNull()
     expect(parseRgSummaryLine(JSON.stringify({ type: 'summary', data: { stats: {} } }))).toBeNull()
+  })
+
+  it('reads the file path from begin records', () => {
+    expect(parseRgBeginLine(beginRecord('src/a.ts'))).toBe('src/a.ts')
+    expect(parseRgBeginLine(matchRecord('a', 1, 'x'))).toBeNull()
+    expect(parseRgBeginLine(JSON.stringify({ type: 'begin', data: {} }))).toBeNull()
   })
 })
 
@@ -246,6 +257,28 @@ describe('searchContent', () => {
     expect(result.ok).toBe(true)
     expect(result.scanned).toBe(9)
     expect(result.truncated).toBe(true)
+  })
+
+  it('stops rg as soon as maxFiles files have been consumed', async () => {
+    let terminated = 0
+    const lines = [
+      beginRecord('a.txt'), matchRecord('a.txt', 1, 'needle 1'),
+      beginRecord('b.txt'), matchRecord('b.txt', 1, 'needle 2'),
+      beginRecord('c.txt'), matchRecord('c.txt', 1, 'needle 3'),
+      beginRecord('d.txt'), matchRecord('d.txt', 1, 'needle 4'),
+      summaryRecord(9),
+    ]
+    const launcher: RipgrepLauncher = async () => {
+      const handle = fakeHandle(lines)
+      return { ...handle, terminate: () => { terminated += 1 } }
+    }
+    const result = await searchContent(subprocess, '/ws', { root: '/ws', query: 'needle' }, { maxFiles: 2 }, undefined, launcher)
+    expect(result.ok).toBe(true)
+    expect(result.hits.map((hit) => hit.rel)).toEqual(['a.txt', 'b.txt'])
+    expect(result.truncated).toBe(true)
+    // 早停后没有 summary:scanned 退化为已消费文件数(不再空跑后报告 9)。
+    expect(result.scanned).toBe(2)
+    expect(terminated).toBeGreaterThan(0)
   })
 
   it('treats rg exit 2 (partial results) as success with truncated', async () => {

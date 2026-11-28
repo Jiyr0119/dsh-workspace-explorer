@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.14.1] - 2026-11-28
+
+> 只加固 Host 侧入参校验与内容搜索的截断语义:Remote 形状、权限边界、`/dsh-we/api/*` 均无新增入口。版本号未提升。
+
+### 加固 Hardening
+
+- **Remote 入参严格校验** — `workspaceExplorer.write` / `contentSearch` 在碰文件系统或启动子进程之前完整校验请求体:非对象请求、空 / 含 NUL / 超过 4096 字符的路径、非字符串内容、超过 8MB 的写入内容、`expectedSize`(必须是非负整数)、`expectedVersion` / `sessionId`(必须是字符串)、`query`(trim 后非空且 ≤200 字符)、`ignore`(非空字符串数组,单项 ≤256 字符、最多 100 项)、`maxHits` / `maxFiles` / `maxFileBytes` / `maxPerFile`(必须是正整数,并被钳到服务端上限——只能收紧不能放宽)全部以 typed `workspace-explorer/bad-request` 拒绝(体积超限沿用 `workspace-explorer/too-large`);取消「畸形字段静默丢弃」的旧行为 / **Strict Remote input validation** — both `@Remote` methods fully validate their request object before touching the filesystem or spawning ripgrep: non-object requests, empty / NUL-containing / over-4096-char paths, non-string content, writes over 8 MB, non-integer `expectedSize`, non-string `expectedVersion` / `sessionId`, a `query` that is blank after trim or over 200 chars, `ignore` lists (non-empty strings, ≤256 chars each, ≤100 entries) and the four search caps (positive integers clamped to the server bounds — callers may tighten, never widen). Every failure is the typed `workspace-explorer/bad-request` code (`too-large` kept for oversized writes) instead of silently dropping malformed fields.
+- **内容搜索的文件数上限真的会停 rg** — `maxFiles` 改由 rg `--json` 的 `begin` 记录流式计数(零命中文件也算),一到上限立即终止子进程,返回 `truncated: true` 与已解析的命中;早停时没有 `--stats` summary,`scanned` 退化为已消费文件数,正常跑完仍报 `stats.searches`;消费方主动终止不再被误判为 `ok:false`;取消与 15 s 超时路径不变 / **The content-search file cap actually stops ripgrep** — `maxFiles` is now counted from rg's `begin` records (files without matches included) and the child is terminated as soon as the cap is reached, returning `truncated: true` plus the hits parsed so far; an early stop has no `--stats` summary, so `scanned` falls back to the consumed-file count, while a completed scan still reports `stats.searches`; consumer-requested termination is no longer misclassified as `ok:false`, and cancellation plus the 15 s timeout path are unchanged.
+
+### 说明 Notes
+
+- **验证边界** — 只有单元用例与构建校验:`npx tsc --noEmit`、`npx vitest run`(183 用例 / 9 文件)、`npm run build`(两次构建 `lib/` 清单哈希一致)全绿;0.13 / 0.14 都**还没有浏览器 e2e**,远程 Host 场景(ROADMAP 0.14 第 5 项)仍 **未验证 / needs a remote host**,因此「真实 Gateway 下的畸形参数拒绝」与「远程 workspace 上的写/搜」尚未真机验证 / **Verification limits** — unit and build checks only: typecheck, 183 tests across 9 files, and two builds with an identical `lib/` manifest hash. Neither 0.13 nor 0.14 has a browser e2e, and the remote-Host item (ROADMAP 0.14 #5) is still **unverified / needs a remote host**, so malformed-argument rejection behind the real Gateway and write/search on a remote workspace remain unverified on a real remote host.
+
 ## [v0.14.0] - 2026-11-28 — Host 变一等 Remote
 
 > 兼容性下限提升到 **0.2.2-rc.5**:第三方 Remote 是通过 rc.5 的 `$mount` 严格描述符与网关 SRC 回退验证的。
