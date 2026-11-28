@@ -38,7 +38,9 @@ const nodeLib: UserConfig = {
   target: 'es2022',
   fixedExtension: false,
   dts: false,
-  clean: true,
+  // 不清空 lib:声明文件由 `tsc -p tsconfig.build.json` 生成,单独跑 tsdown 时
+  // 清空会把 lib/types 一起删掉(CI 走 `npm run build` 才顺序正确)。
+  clean: false,
 }
 
 const client: UserConfig = {
@@ -85,8 +87,11 @@ const client: UserConfig = {
           cssModules: { pattern: '[hash]_[local]' },
           minify: true,
         })
+        // 排序后的键让产物可复现:lightningcss 的 exports 遍历顺序不稳定,
+        // 未排序时同一份源码每次构建都会产生 key 顺序不同的 class map(内容等价但 diff 噪声大)。
         const classMap: Record<string, string> = {}
-        for (const [local, exp] of Object.entries(cssExports ?? {})) classMap[local] = exp.name
+        const exported: Record<string, { name: string }> = cssExports ?? {}
+        for (const local of Object.keys(exported).sort()) classMap[local] = exported[local].name
         const tagId = `${ID}/${basename(fileId)}`
         return [
           `const css = ${JSON.stringify(code.toString())};`,
