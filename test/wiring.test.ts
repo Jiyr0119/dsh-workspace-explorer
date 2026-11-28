@@ -12,14 +12,23 @@ import { apply } from '../src/client/index'
 
 interface Recording {
   definitions: Array<Record<string, unknown>>
+  shortcuts: Array<{
+    id: string
+    label: () => string
+    aliases?: string[]
+    defaults?: Record<string, { code: string; modifiers: string[] }>
+    regions?: string[]
+    modals?: string[]
+    resolve: (context: { target: Element | null }) => { status: 'handled' | 'blocked'; run?: () => void; reason?: string }
+  }>
   contributions: Array<{ id: string; target: string; order: number; resolve: (t: unknown, s: AbortSignal) => unknown }>
   slots: Array<{ name: string; key?: string; id?: string }>
   injected: string[][]
 }
 
 /** 假客户端 Context:服务全部就绪,记录每次注册。 */
-function fakeContext(): { ctx: never; recorded: Recording } {
-  const recorded: Recording = { definitions: [], contributions: [], slots: [], injected: [] }
+function fakeContext(overrides: Record<string, unknown> = {}): { ctx: never; recorded: Recording } {
+  const recorded: Recording = { definitions: [], shortcuts: [], contributions: [], slots: [], injected: [] }
   const slots = {
     inject(name: string, fn: () => unknown): () => void {
       fn()
@@ -40,6 +49,12 @@ function fakeContext(): { ctx: never; recorded: Recording } {
         return () => {}
       },
     },
+    shortcuts: {
+      register(command: Recording['shortcuts'][number]): () => void {
+        recorded.shortcuts.push(command)
+        return () => {}
+      },
+    },
     contextMenus: {
       register(contribution: Recording['contributions'][number]): () => void {
         recorded.contributions.push(contribution)
@@ -54,6 +69,7 @@ function fakeContext(): { ctx: never; recorded: Recording } {
     inputTriggers: { registerSource: () => () => {} },
     configForms: undefined,
     workspaces: undefined,
+    ...overrides,
   }
   // 真实 Cordis 的子 scope 把服务直接挂在属性上;这里用 Proxy 模拟同一形状
   const scope = new Proxy({} as Record<string | symbol, unknown>, {
@@ -100,6 +116,42 @@ describe('client wiring (P2)', () => {
     expect(body?.key).toBe('@jiyr0119/dsh-workspace-explorer')
     const iconKeys = recorded.slots.filter((slot) => slot.name === 'contextMenu.icon').map((slot) => slot.key)
     expect(iconKeys).toEqual(expect.arrayContaining(['wsx.ref', 'wsx.content', 'wsx.copy']))
+  })
+
+  it('registers the tab chip title and a guide glyph', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    const title = recorded.slots.find((slot) => slot.name === 'sidebar.right.pane.tab.title')
+    expect(title?.key).toBe('@jiyr0119/dsh-workspace-explorer')
+    const definition = recorded.definitions[0] as { guide: Array<{ icon?: unknown }> }
+    expect(typeof definition.guide[0]?.icon).toBe('function')
+  })
+
+  it('registers one localized shortcut command that opens the panel', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    expect(recorded.shortcuts).toHaveLength(1)
+    const command = recorded.shortcuts[0]
+    if (command === undefined) throw new Error('missing shortcut')
+    expect(command.id).toBe('workspace.explorer.open')
+    expect(typeof command.label()).toBe('string')
+    expect(command.regions).toEqual(expect.arrayContaining(['page', 'editable', 'terminal']))
+    expect(command.defaults?.['web:macos']).toEqual({ code: 'KeyE', modifiers: ['primary', 'shift'] })
+    expect(Object.keys(command.defaults ?? {}).length).toBeGreaterThanOrEqual(5)
+    const outcome = command.resolve({ target: null })
+    expect(outcome.status).toBe('handled')
+    expect(typeof outcome.run).toBe('function')
+  })
+
+  it('blocks the shortcut with a localized reason when the sidebar has no session surface', () => {
+    const { ctx, recorded } = fakeContext({ sidebarRight: { openResource: () => {}, openTab: () => {}, commandTarget: () => undefined } })
+    apply(ctx)
+    const command = recorded.shortcuts[0]
+    if (command === undefined) throw new Error('missing shortcut')
+    const outcome = command.resolve({ target: null })
+    expect(outcome.status).toBe('blocked')
+    expect(typeof outcome.reason).toBe('string')
+    expect(outcome.reason).not.toBe('shortcut.noSession')
   })
 
   it('contributes row actions to both built-in target kinds', async () => {

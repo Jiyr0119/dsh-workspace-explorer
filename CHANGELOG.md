@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased] — 0.13 平台收尾(进行中)
+
+### 新功能 Feature
+
+- **补齐 8 种语言** — 除 zh/en 外新增 `ja` / `es` / `fr` / `de` / `ru` / `pt`,与 DSH 内置语言 id 对齐(第三方包必须复用内置 id,只注册自己的命名空间);词典集中到 `src/client/locales.ts`,并新增 `test/i18n.test.ts` 校验 8 种语言的 key 集合、`{n}`/`{s}`/`{q}` 占位符、非空值与「未漏翻」,缺词时回退链为 en → zh → key / **Eight languages** — adds the six remaining DSH built-in ids with a shared locale module, a parity test (same keys, same placeholders, no untranslated copies) and an en → zh → key fallback chain.
+- **快捷键命令** — 通过 `ctx.shortcuts.register` 注册 `workspace.explorer.open`(默认 ⌘/Ctrl+Shift+E),命令标签本地化、别名可搜索、可用性由自己判定(没有会话面时返回本地化的拒绝原因);不占用任何既有默认绑定 / **Shortcut command** — `workspace.explorer.open` (⌘/Ctrl+Shift+E) with a localized label, searchable aliases and its own availability check; verified that no shipped default already uses that binding.
+- **tab 标题图标 + 引导页图标** — 注册 keyed `sidebar.right.pane.tab.title`(文件夹图标 + 标题,不再只有纯文字),并给引导页条目补 `guide[].icon`;图标自绘,不引入 `ui-primitives` / **Tab chip and guide icons** — a keyed title slot plus a guide glyph, drawn locally so no runtime dependency on `ui-primitives` is added.
+
+### 测试 Tests
+
+- 166 个用例 / 9 个文件(新增 34 个语言一致性用例、3 个接线用例)/ 166 cases across 9 files (34 locale-parity, 3 new wiring).
+
 ## [v0.12.0] - 2026-11-28
 
 P2:面板从浮层迁到**原生右侧栏 tab**,行右键菜单迁到**平台 `ctx.contextMenus`**。

@@ -36,89 +36,11 @@ async function api<T = unknown>(method: string, payload: Record<string, unknown>
 }
 
 // ---------- 国际化(跟随 DSH 界面语言) ----------
+// 词典集中在 ./locales:zh 为基准,其余 7 个语言保持同一 key 集合(测试会校验)。
+// ja/es/fr/de/ru/pt 是 DSH 内置语言 id,第三方包必须复用这些 id 并只注册自己的命名空间。
+import { DICTS, LOCALE_IDS } from './locales'
+
 const NS = 'dsh-workspace-explorer'
-const DICTS: Record<string, Record<string, string>> = {
-  zh: {
-    'panel.title': '工作区文件', 'ws.current': '当前目录', 'search.ph': '搜索文件名或内容…',
-    hint: '点击/拖拽插入;Shift 或 ⌘ 点击可多选批量插入', 'empty.title': '还没有可浏览的工作区。选择一个项目文件夹,即可在这里查看目录文件。',
-    'empty.add': '+ 选择文件夹作为工作区', 'loading.ws': '正在加载工作区…',
-    'hit.name': '文件名匹配 {n} 项', 'hit.content': '内容匹配 {n} 行', 'hit.content.load': '正在搜索内容…',
-    'hit.none': '没有匹配「{q}」的文件名或内容', truncated: '已截断,仅显示前 {n} 项',
-    loading: '加载中…', 'load.fail': '加载失败: ', read: '读取中…', 'read.fail': '读取失败: ',
-    'too.large': '文件过大({s}),仅支持插入引用', binary: '二进制文件,仅支持插入引用',
-    'btn.ref': '插入引用', 'btn.content': '插入内容',
-    'btn.content.tip': '把文件内容插入输入框', 'btn.content.no': '文件过大或二进制,无法内联',
-    'sidebar.tooltip': '工作区文件', 'sidebar.label': '文件', refresh: '刷新', close: '关闭',
-    'close.preview': '关闭预览', 'row.tip': '点击或拖拽到输入框', 'preview.tip': '预览 (P)',
-    'row.menu.copy': '复制路径', 'row.jump': '在侧栏跳到该行',
-    'menu.insertRef': '插入文件引用', 'menu.insertContent': '插入文件内容',
-    'menu.insertFail': '插入失败:输入框不可用', 'menu.insertContentFail': '插入内容失败:文件过大或读取失败',
-    'path.copied': '已复制路径', 'copy.fail': '复制失败: ',
-    'preview.fail': '无法预览: ', 'preview.noSession': '无法预览: 当前没有活动会话', 'preview.unavailable': '无法预览: 右侧栏不可用',
-    'insert.tip': '插入引用', 'drop.hint': '松开以插入文件引用到输入框', 'drop.hint.dir': '松开以插入目录树',
-    'add.ws': '添加工作区', 'dir.tree.fail': '目录树生成失败: ',
-    'sel.count': '已选 {n} 项', 'sel.insert': '插入所选', 'sel.clear': '清除',
-    'preview.page': '第 {n} 页', 'preview.lines': '{n} 行', 'preview.prev': '上一页', 'preview.next': '下一页',
-    'edit': '编辑', 'edit.save': '保存', 'edit.discard': '放弃', 'edit.cancel': '取消',
-    'edit.dirty': '已修改', 'edit.saving': '保存中…', 'edit.save.fail': '保存失败: ',
-    'edit.save.ok': '已保存', 'edit.confirm.discard': '放弃修改？', 'edit.readonly': '只读文件',
-    'edit.too.large': '无法进入编辑:文件过大或读不到全文',
-    'edit.preview.tip': '预览 / 编辑 (P)',
-    'tab.files': '文件', 'tab.settings': '设置',
-    'guide.title': '工作区文件', 'guide.description': '浏览工作区目录树、搜索内容并插入文件引用',
-    'settings.title': '面板设置', 'settings.general': '通用',
-    'settings.hideNoise': '隐藏噪声目录', 'settings.hideNoise.desc': '.git · node_modules · dist 等',
-    'settings.showSize': '显示文件大小',
-    'settings.refStyle': '文件引用格式', 'settings.refStyle.rel': '相对路径', 'settings.refStyle.abs': '绝对路径',
-    'settings.peekLines': '预览行数',
-    'settings.width': '面板宽度', 'settings.width.narrow': '紧凑', 'settings.width.std': '标准', 'settings.width.wide': '宽松',
-    'settings.restore': '恢复默认', 'settings.note': '设置会持久保存到当前 Profile,重启后依然生效。',
-    'settings.nav': '工作区文件',
-    'star.ask': '⭐ 顺手留颗 Star，作者能高兴一整天',
-    'star.cta': '★ 给一颗 Star',
-    'drawer.tip': '文件目录', 'drawer.open': '打开文件抽屉', 'drawer.label': '工作区文件',
-  },
-  en: {
-    'panel.title': 'Workspace Files', 'ws.current': 'Current dir', 'search.ph': 'Search file names or contents…',
-    hint: 'Click / drag to insert; Shift or ⌘ click to select multiple', 'empty.title': 'No browsable workspace yet. Pick a project folder to view its files.',
-    'empty.add': '+ Choose a folder as workspace', 'loading.ws': 'Loading workspaces…',
-    'hit.name': 'File name matches: {n}', 'hit.content': 'Content matches: {n} lines', 'hit.content.load': 'Searching contents…',
-    'hit.none': 'No file names or contents match "{q}"', truncated: 'Truncated: showing the first {n}',
-    loading: 'Loading…', 'load.fail': 'Load failed: ', read: 'Reading…', 'read.fail': 'Read failed: ',
-    'too.large': 'File too large ({s}); reference only', binary: 'Binary file; reference only',
-    'btn.ref': 'Insert reference', 'btn.content': 'Insert content',
-    'btn.content.tip': 'Insert the file content into the composer', 'btn.content.no': 'Too large or binary — cannot inline',
-    'sidebar.tooltip': 'Workspace Files', 'sidebar.label': 'Files', refresh: 'Refresh', close: 'Close',
-    'close.preview': 'Close preview', 'row.tip': 'click or drag to the composer', 'preview.tip': 'Preview (P)',
-    'row.menu.copy': 'Copy path', 'row.jump': 'Open at this line in the sidebar',
-    'menu.insertRef': 'Insert file reference', 'menu.insertContent': 'Insert file content',
-    'menu.insertFail': 'Insert failed: composer unavailable', 'menu.insertContentFail': 'Insert failed: file too large or unreadable',
-    'path.copied': 'Path copied', 'copy.fail': 'Copy failed: ',
-    'preview.fail': 'Cannot preview: ', 'preview.noSession': 'Cannot preview: no active session', 'preview.unavailable': 'Cannot preview: right sidebar unavailable',
-    'insert.tip': 'Insert reference', 'drop.hint': 'Release to insert the file reference into the composer', 'drop.hint.dir': 'Release to insert the folder tree',
-    'add.ws': 'Add workspace', 'dir.tree.fail': 'Folder tree failed: ',
-    'sel.count': '{n} selected', 'sel.insert': 'Insert', 'sel.clear': 'Clear',
-    'preview.page': 'Page {n}', 'preview.lines': '{n} lines', 'preview.prev': 'Previous page', 'preview.next': 'Next page',
-    'edit': 'Edit', 'edit.save': 'Save', 'edit.discard': 'Discard', 'edit.cancel': 'Cancel',
-    'edit.dirty': 'Modified', 'edit.saving': 'Saving…', 'edit.save.fail': 'Save failed: ',
-    'edit.save.ok': 'Saved', 'edit.confirm.discard': 'Discard changes?', 'edit.readonly': 'Read-only',
-    'edit.too.large': 'Cannot edit: the file is too large or its full content is unavailable',
-    'edit.preview.tip': 'Preview / Edit (P)',
-    'tab.files': 'Files', 'tab.settings': 'Settings',
-    'guide.title': 'Workspace files', 'guide.description': 'Browse the workspace tree, search contents and insert file references',
-    'settings.title': 'Panel settings', 'settings.general': 'General',
-    'settings.hideNoise': 'Hide noise dirs', 'settings.hideNoise.desc': '.git · node_modules · dist …',
-    'settings.showSize': 'Show file sizes',
-    'settings.refStyle': 'File reference format', 'settings.refStyle.rel': 'Relative path', 'settings.refStyle.abs': 'Absolute path',
-    'settings.peekLines': 'Preview lines',
-    'settings.width': 'Panel width', 'settings.width.narrow': 'Narrow', 'settings.width.std': 'Standard', 'settings.width.wide': 'Wide',
-    'settings.restore': 'Reset to defaults', 'settings.note': 'Settings persist in this profile and survive restarts.',
-    'settings.nav': 'Workspace Explorer',
-    'star.ask': '⭐ Drop a Star if it helped — it makes the author\'s day',
-    'star.cta': '★ Give a Star',
-    'drawer.tip': 'Files', 'drawer.open': 'Open files drawer', 'drawer.label': 'Workspace Files',
-  },
-}
 
 interface LocaleLike {
   register(ns: string, locale: string, dict: Record<string, string>): () => void
@@ -179,6 +101,19 @@ let readCurrentSessionId: (() => string | undefined) | null = null
 interface SidebarRightLike {
   openResource(address: string, options?: unknown): void
   openTab?(kind: string, options?: unknown): void
+  /** 命令目标:给定焦点元素,判断当前是否有可作用的会话面(快捷键用)。 */
+  commandTarget?(element: Element | null): unknown
+}
+
+/** `ctx.shortcuts.register` 的命令形状(结构子集)。 */
+interface ShortcutCommandLike {
+  id: string
+  label: () => string
+  aliases?: string[]
+  defaults?: Record<string, { code: string; modifiers: string[] }>
+  regions?: string[]
+  modals?: string[]
+  resolve: (context: { target: Element | null }) => { status: 'handled'; run: () => void } | { status: 'blocked'; reason: string }
 }
 let sidebarRightSvc: SidebarRightLike | null = null
 /** 原生右侧栏 tab 是否已注册(DSH 0.2.2+):是则面板走 tab,浮层只作为旧版兜底。 */
@@ -1567,6 +1502,31 @@ function Panel(props: {
   )
 }
 
+/** 引导页与 tab chip 共用的文件夹图形:不引入 ui-primitives,自己画。 */
+function FolderGlyph(props: { size?: number; className?: string }): React.ReactNode {
+  const size = props.size ?? 16
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} className={props.className} aria-hidden="true">
+      <path d={FOLDER_D} fill="currentColor" opacity={0.9} />
+    </svg>
+  )
+}
+
+/**
+ * tab chip(以及浮动面板标题)的标题:图标 + 平台记录的标题文本。
+ * 注册在 keyed `sidebar.right.pane.tab.title`,key = tab 定义 id。
+ */
+function TabTitle(props: { useTabInfo?: () => { tab: { title: string } } }): React.ReactNode {
+  const info = props.useTabInfo?.()
+  const title = info?.tab.title ?? tr('panel.title')
+  return (
+    <span className={C('dshwe-chiptitle')}>
+      <FolderGlyph size={14} />
+      <span className={C('dshwe-chiplabel')}>{title}</span>
+    </span>
+  )
+}
+
 /** 无钩子时的稳定替身(React 规则要求 hook 身份稳定)。 */
 const NO_HOOK = (): unknown => undefined
 
@@ -1850,14 +1810,18 @@ function applyImpl(ctx: CtxLike): void {
   if (locale !== undefined) {
     try {
       ctx.effect(() => {
-        const d1 = locale.register(NS, 'zh', DICTS.zh)
-        const d2 = locale.register(NS, 'en', DICTS.en)
-        return () => { d1(); d2() }
+        const disposers = LOCALE_IDS.map((id) => locale.register(NS, id, DICTS[id]))
+        return () => {
+          for (const dispose of disposers) {
+            try { dispose() } catch { /* 已随语言服务回收 */ }
+          }
+        }
       })
       const t = locale.bind(NS)
       tr = (k: string, vars?: Record<string, string | number>): string => {
         let s = t(k)
-        if (typeof s !== 'string' || s === k) s = DICTS.zh[k] ?? k
+        // 缺词时按 en → zh → key 回退,避免非中文界面出现中文
+        if (typeof s !== 'string' || s === k) s = DICTS.en[k] ?? DICTS.zh[k] ?? k
         if (vars) for (const key in vars) s = s.split(`{${key}}`).join(String(vars[key]))
         return s
       }
@@ -1992,6 +1956,8 @@ function applyImpl(ctx: CtxLike): void {
           order: 20,
           title: () => tr('guide.title'),
           description: () => tr('guide.description'),
+          // 平台在引导页按 IconProps({ size, className }) 渲染
+          icon: FolderGlyph,
         }],
       })
       // `slots.inject(name, cb)` 返回的正是该注入的 disposer(与官方 ui-sidebar-files 的
@@ -2000,6 +1966,11 @@ function applyImpl(ctx: CtxLike): void {
         { name: 'sidebar.right.pane.tab', key: TAB_ID },
         (props: never) => <SafeBoundary><TabBody {...(props as unknown as TabBodyProps)} /></SafeBoundary>,
       )) as (() => void) | undefined
+      // tab chip 的标题:图标 + 标题文本(不注册则只有纯文字)
+      const disposeTitle = slots.inject('sidebar.right.pane.tab.title', () => slots.register(
+        { name: 'sidebar.right.pane.tab.title', key: TAB_ID },
+        (props: never) => <SafeBoundary><TabTitle {...(props as unknown as { useTabInfo?: () => { tab: { title: string } } })} /></SafeBoundary>,
+      )) as (() => void) | undefined
       setNativeTabEnabled(true)
       console.info('[dsh-workspace-explorer] native right-sidebar tab registered')
       return () => {
@@ -2007,12 +1978,48 @@ function applyImpl(ctx: CtxLike): void {
         // 服务重新挂载后应重新尝试原生 tab,不要沿用上一次的降级
         overlayForced = false
         try { disposeBody?.() } catch { /* 注入已被框架回收 */ }
+        try { disposeTitle?.() } catch { /* 注入已被框架回收 */ }
         disposeType()
         if (sidebarRightSvc === svc) sidebarRightSvc = null
       }
     })
   } catch {
     // sidebarRight 不可用(旧版 DSH):预览菜单项自动隐藏,入口退回浮层
+  }
+
+  // ---------- 快捷键命令:打开「工作区文件」tab ----------
+  // 与官方 tab 插件一致:命令归各自插件所有,标签本地化、可用性由自己判定。
+  try {
+    ctx.inject(['shortcuts'], (scope) => {
+      const shortcuts = (scope as unknown as { shortcuts?: { register(command: ShortcutCommandLike): () => void } }).shortcuts
+      if (shortcuts === undefined) return
+      const binding = { code: 'KeyE', modifiers: ['primary', 'shift'] }
+      return shortcuts.register({
+        id: 'workspace.explorer.open',
+        label: () => tr('shortcut.label'),
+        aliases: ['workspace explorer', 'workspace files', 'files', '工作区文件'],
+        defaults: {
+          'desktop:macos': binding,
+          'desktop:windows': binding,
+          'desktop:linux': binding,
+          'web:macos': binding,
+          'web:windows': binding,
+        },
+        regions: ['page', 'editable', 'terminal'],
+        modals: [],
+        resolve: ({ target }) => {
+          // 原生 tab 形态:没有会话面就没有可打开的位置,给出本地化拒绝原因
+          if (useNativeTab() && typeof sidebarRightSvc?.commandTarget === 'function') {
+            if (sidebarRightSvc.commandTarget(target) === undefined) {
+              return { status: 'blocked', reason: tr('shortcut.noSession') }
+            }
+          }
+          return { status: 'handled', run: () => { openPanel() } }
+        },
+      })
+    })
+  } catch {
+    // 组合未挂载 ui-shortcuts:仅少了快捷键,入口按钮仍在
   }
 
   // ---------- 行右键菜单:注册到平台 ctx.contextMenus(0.2.2+) ----------

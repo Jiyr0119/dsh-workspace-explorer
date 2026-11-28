@@ -264,3 +264,7 @@
 .dshwe-crow-snippet { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dsw-alias-label-secondary, #9a9a9a); }
 .dshwe-mark { background: rgba(255, 196, 0, .25); color: inherit; border-radius: 3px; padding: 0 1px; }
 /* ---- 行右键菜单:复制路径 / 在文件管理器中显示 ---- */
+
+/* tab chip 标题:图标 + 文本(注册在 sidebar.right.pane.tab.title) */
+.dshwe-chiptitle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.dshwe-chiplabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

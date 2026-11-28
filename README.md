@@ -55,6 +55,8 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - 🗂 **Native right-sidebar tab** — the explorer docks as a first-class DSH right-sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; the header pill opens it via `ctx.sidebarRight.openTab(kind)`
 - 🖱 **Platform context menu** — row actions (insert reference / insert content / open at line / copy path) are contributed to DSH's shared `file` and `directory` menus, so they also appear in file menus opened by other plugins, with the platform's focus, keyboard and dismissal behaviour
 - 🔄 **Live refresh** — expanded directories and the open preview follow `workspaceFiles.changes`, so external edits show up without pressing refresh
+- 🌍 **Eight languages** — zh, en and the six DSH built-in locales (ja, es, fr, de, ru, pt), with a parity test so no locale falls back to a raw key
+- ⌨️ **Shortcut command** — `workspace.explorer.open` (⌘/Ctrl+Shift+E) opens the explorer tab; customizable and searchable from DSH's command surface
 - 🎯 **Jump to a search hit** — click the `:line` chip of a content hit to open the file at that line in DSH's native right-sidebar preview (`openResource(address, { params: { line } })`)
 - 🛡 **Platform-native file access** — directory listing, paged reads, binary detection and name search go through the official `workspaceFiles` Remote (Session-bound, sandbox-aware); the legacy JSON routes remain only for older DSH builds and are gated by method/Origin/`content-type` plus a workspace-root allowlist
 - 🌐 **i18n** — zh/en dictionaries registered through DSH's locale service; the panel follows the DSH UI language
