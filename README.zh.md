@@ -65,7 +65,7 @@
 ### 安装与使用
 
 **方式一 · 原生安装(`dsh plugin add` / 商店)— 推荐**
-一条命令装好完整插件,无需构建、无需改任何配置。npm 包同时提供原生 Host 半区(`lib/index.js`:webServer JSON 路由 + 工作区根白名单)和浏览器 bundle(`lib/client.js`,由 `package.json` 的 `dsh.client` 与 `dsh.bundle.patch` 声明)。
+一条命令装好完整插件,无需构建、无需改任何配置。npm 包同时提供原生 Host 半区(`lib/index.js`:`workspaceExplorer` Typert Remote 服务:写入 / 内容搜索 + 工作区根白名单)和浏览器 bundle(`lib/client.js`,由 `package.json` 的 `dsh.client` 与 `dsh.bundle.patch` 声明);Host 不再注册任何自建 HTTP 路由。
 
 ```bash
 dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
@@ -137,7 +137,7 @@ dsh-workspace-explorer/
 
 ## 版本
 
-当前版本 **v0.12.0** — 已对齐 DSH 0.2.2-rc.5 并迁到平台能力:面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域(保存到当前 Profile,可在 DSH 设置页「工作区文件」直接编辑)。
+当前版本 **v0.13.0**;Host 半区已按 0.14 的**零自建路由**形态改造(未发版):面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域(保存到当前 Profile,可在 DSH 设置页「工作区文件」直接编辑)。
 变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## Roadmap
@@ -159,13 +159,13 @@ dsh-workspace-explorer/
 
 **主线 M2 — 写路径(单独的产品决策)✅(v0.6.0)**
 
-- [x] **面板内文件编辑**:textarea 编辑态 + 保存/放弃/取消、外部修改检测 + `/dsh-we/api/write` 原子保存;从这里起插件不再是只读工具,属于刻意的重新定位
+- [x] **面板内文件编辑**:textarea 编辑态 + 保存/放弃/取消、外部修改检测 + 原子保存(0.14 起走 `workspaceExplorer.write` Remote);从这里起插件不再是只读工具,属于刻意的重新定位
 - [x] **分屏预览面板**:340px 面板滑入,文件树保持可见
 
 **已完成 ✅ — v0.12.0(原生 tab + 平台菜单)**
 
 - [x] **面板设置持久化** — Host 导出 `Config`(`.volatile()` schema)+ 客户端 `configForms` 绑定;五项设置写入 Profile(`cordis.patch.yml`),重启后保留
-- [x] **宿主侧内容搜索** — `/dsh-we/api/search`;面板过滤同时匹配文件内容(文件名命中 + `文件 :行号` 内容命中,命中片段高亮)
+- [x] **宿主侧内容搜索** — 0.14 起走 `workspaceExplorer.contentSearch` Remote(平台打包 ripgrep);面板过滤同时匹配文件内容(文件名命中 + `文件 :行号` 内容命中,命中片段高亮)
 - [x] **复制路径 / 在文件管理器中显示** — 由 DSH 共享的 `file` / `directory` 右键菜单(`ui-open-in-app`)提供,本插件在其上追加「插入引用 / 插入内容 / 跳到该行」
 - [x] **打开文件 → 侧栏预览** — 行右键菜单在右侧栏打开原生文件预览(`dsh-resource://file/session/<sessionId>/<path>` → `sidebarRight.openResource`)
 - [x] **崩溃隔离(插件自保护)** — 客户端 `apply` 整体 try/catch + 四个挂载点渲染错误边界;插件内部异常不再可能让 DSH web boot 失败

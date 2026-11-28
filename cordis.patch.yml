@@ -1,6 +1,7 @@
 # 组合补丁:安装后把插件行插入 profile 组合 / Composition patch applied on `dsh plugin add`.
 #
-# v0.3.0+:包为原生单包 —— Host 半区(lib/index.js,webServer /dsh-we/api/* JSON 路由,含 config)
+# v0.3.0+:包为原生单包 —— Host 半区(lib/index.js,0.14 起是 `workspaceExplorer` Typert
+# Remote 服务:写入 / 内容搜索 + 面板设置 Config,不再注册任何 HTTP 路由)
 # + 浏览器 bundle(lib/client.js,经 dsh.client 声明),安装后浏览器面板完整出现(顶部 Tab + 设置页)。
 # 动态粘贴版(dynamic/host.js + dynamic/client.js)仍保留为零构建选项。
 #

@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, dirname, resolve as resolvePath, sep } from 'node:path'
 import type { UserConfig } from 'tsdown'
 import { transform } from 'lightningcss'
+import ts from 'typescript'
 
 const ID = '@jiyr0119/dsh-workspace-explorer'
 
@@ -22,6 +23,40 @@ const PLATFORM_MODULES = [
   '@deepseek-ai/dsh-client-ui-dockkit',
 ] as const
 const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES]
+
+/**
+ * 下放标准 TypeScript 装饰器(平台 `TypertRemoteService` 的 `@Remote`)。
+ *
+ * rolldown/oxc 不会替我们降级 ES 装饰器语法,而 DSH 的 Host 半区必须能在普通
+ * Node 里执行:这里在打包前用 TypeScript 自己的 transpileModule 做与官方
+ * `@deepseek-ai/dsh-typert-generator/tsdown` 的 `decoratorPlugin()` 相同的转换
+ * (官方包不适用于本仓的独立包布局,见 ROADMAP 0.14 spike)。
+ */
+const TYPESCRIPT_MODULE = /^[^?]*\.[cm]?tsx?(?:\?|$)/
+const DECORATOR_SYNTAX = /^\s*@[A-Za-z_$][\w$]*/mu
+const standardDecorators = {
+  name: 'dsh-standard-decorators',
+  transform: {
+    filter: { id: TYPESCRIPT_MODULE },
+    handler(code: string, id: string) {
+      if (!TYPESCRIPT_MODULE.test(id) || !DECORATOR_SYNTAX.test(code)) return
+      const file = id.replace(/\?.*$/su, '')
+      const result = ts.transpileModule(code, {
+        fileName: file,
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2024,
+          module: ts.ModuleKind.ESNext,
+          ...file.endsWith('x') ? { jsx: ts.JsxEmit.ReactJSX } : {},
+          sourceMap: true,
+        },
+      })
+      return {
+        code: result.outputText.replace(/\n?\/\/# sourceMappingURL=.*$/mu, '\n'),
+        map: result.sourceMapText,
+      }
+    },
+  },
+}
 
 const CSS_PREFIX = '\0dsh-css:'
 const CSS_SUFFIX = '.mjs'
@@ -38,6 +73,18 @@ const nodeLib: UserConfig = {
   target: 'es2022',
   fixedExtension: false,
   dts: false,
+  // 平台包由 DSH 运行时解析(安装树供给 profile 插件,见 `dsh-app-boot` 的
+  // `createRuntimeResolution`),所以它们不是本包的运行时依赖,构建期显式外置:
+  // 打进产物会绕过平台的单实例保证(尤其是 `cordis`/Typert 协议对象身份)。
+  deps: {
+    neverBundle: [
+      '@deepseek-ai/dsh-atomic-write',
+      '@deepseek-ai/dsh-typert-protocol',
+      '@deepseek-ai/dsh-util-ripgrep',
+    ],
+  },
+  // 标准装饰器降级:Host 产物必须是普通 Node 可执行的 ESM。
+  plugins: [standardDecorators],
   // 不清空 lib:声明文件由 `tsc -p tsconfig.build.json` 生成,单独跑 tsdown 时
   // 清空会把 lib/types 一起删掉(CI 走 `npm run build` 才顺序正确)。
   clean: false,

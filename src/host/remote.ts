@@ -1,0 +1,459 @@
+/**
+ * dsh-workspace-explorer — Host 半区(一等 Typert Remote 服务)
+ *
+ * 0.14 起本插件不再注册任何 `/dsh-we/api/*` HTTP 路由:写入与内容搜索是
+ * `workspaceExplorer` Remote 命名空间的两个方法,由平台 Gateway 负责
+ * Peer 身份、授权、参数校验、取消与传输。
+ *
+ * - `write`          : 保存面板编辑的文本文件(原子替换、拒绝工作区外路径、
+ *                      拒绝符号链接目标、8MB 上限、按 `expectedSize`/`expectedVersion`
+ *                      检测外部改动);
+ * - `contentSearch`  : 工作区内容搜索(平台打包 ripgrep,有界、可取消)。
+ *
+ * 关于校验:本包没有构建期 Typert 生成产物(生成器只支持 DSH 单仓
+ * `tsconfig.host.json` + `packages/` 布局,见 ROADMAP 0.14 spike),因此网关走
+ * **SRC 反射回退**:它只校验参数是 JSON 安全值,不校验业务类型。所以每个方法
+ * **自己**做完整的入参校验——这正是原先 `guardRequest`/`rejectRoot`/
+ * `staysInsideRoot` 那层守卫的替代品,也是安全边界。
+ *
+ * 路径安全仍然保留原先的三层:
+ * 1. 根目录白名单:只允许宿主已登记的工作区、部署 workspace 根、或本次调用的
+ *    Session cwd(取不到任何根即默认拒绝);
+ * 2. `resolveRel`:拒绝 `..`/`.`/空段;
+ * 3. `realpath` 包含性复核 + 符号链接目标拒绝。
+ *
+ * @module @deepseek-ai/dsh-workspace-explorer/host/remote
+ */
+import { lstat, realpath, stat } from 'node:fs/promises'
+import { dirname, normalize as normalizePath, sep } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { searchContent, type ContentSearchResult, type SearchOptions } from './search'
+
+/** 单次写入上限:超过即拒绝(原 `WRITE_MAX_BYTES`,防止一次调用把宿主内存/磁盘打满)。 */
+export const WRITE_MAX_BYTES = 8 * 1024 * 1024
+
+/** Remote 命名空间 / Cordis 服务键。 */
+export const EXPLORER_NAMESPACE = 'workspaceExplorer'
+
+/** 本命名空间的失败码(与平台 `RemoteError` 的 details 映射合并声明)。 */
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** 请求体字段缺失或类型不对(SRC 回退不校验业务类型,由方法自己兜底)。 */
+    'workspace-explorer/bad-request': { readonly field?: string }
+    /** 根目录不在宿主允许的工作区范围内。 */
+    'workspace-explorer/root-not-allowed': { readonly root?: string }
+    /** 相对路径含 `..` / `.` / 空段,或拼出的绝对路径越出根目录。 */
+    'workspace-explorer/path-escapes-root': { readonly path?: string }
+    /** 写入目标本身是符号链接(拒绝写穿到链接指向的文件)。 */
+    'workspace-explorer/symlink-target': { readonly path?: string }
+    /** 内容超过单次写入上限。 */
+    'workspace-explorer/too-large': { readonly size: number; readonly limit: number }
+    /** 文件在打开后、保存前被外部改动。 */
+    'workspace-explorer/file-changed': { readonly currentSize?: number; readonly currentVersion?: string }
+    /** 宿主没有可用的子进程服务,内容搜索不可用。 */
+    'workspace-explorer/search-unavailable': {}
+    /** 内容搜索无法启动或进程异常退出。 */
+    'workspace-explorer/search-failed': { readonly reason?: string }
+    /** 原子写入失败(权限 / 磁盘等)。 */
+    'workspace-explorer/write-failed': { readonly reason?: string }
+  }
+}
+
+/** 写入请求(客户端 → Host)。 */
+export interface WriteRequest {
+  /** 面板当前根目录(绝对路径);必须是允许的工作区之一。 */
+  root: string
+  /** 相对根目录的路径;不得含 `..` / `.` / 空段。 */
+  rel: string
+  /** 完整的新内容。 */
+  content: string
+  /** 打开文件时的大小:与磁盘不一致则拒绝保存。 */
+  expectedSize?: number
+  /** 可选的新鲜度标记(本服务用 `size:mtime` 计算)。 */
+  expectedVersion?: string
+  /** 当前 Session id:用于把该 Session 的 cwd 加入允许根目录。 */
+  sessionId?: string
+}
+
+/** 写入成功的结果。 */
+export interface WriteResult {
+  /** 写入后的字节数。 */
+  size: number
+  /** 写入后的新鲜度标记(`<size>:<mtimeMs>`)。 */
+  version: string
+  /** 落地后的绝对路径。 */
+  path: string
+}
+
+/** 内容搜索请求(客户端 → Host)。 */
+export interface ContentSearchRequest {
+  /** 面板当前根目录(绝对路径)。 */
+  root: string
+  /** 查询串(大小写不敏感的子串)。 */
+  query: string
+  /** 额外跳过的目录名(面板「隐藏噪声目录」开关)。 */
+  ignore?: readonly string[]
+  /** 当前 Session id:用于把该 Session 的 cwd 加入允许根目录。 */
+  sessionId?: string
+}
+
+/** 宿主工作区注册表的结构子集(`ctx.workspaceRegistry`)。 */
+export interface WorkspaceRegistryLike {
+  list(): ReadonlyArray<{ path: string }>
+}
+
+/** 沙箱策略的结构子集(`ctx.sandboxPolicy`):部署级 workspace 根。 */
+export interface SandboxPolicyLike {
+  readonly workspaceRoot: string
+}
+
+/** 会话表的结构子集(`ctx.sessions`):取 Session 的 cwd。 */
+export interface SessionsLike {
+  get(id: string): { readonly header?: { readonly cwd?: string } } | undefined
+}
+
+/** 一次写入用到的宿主管线(测试可注入替身)。 */
+export interface WriteHooks {
+  /** 允许的根目录;`null` 表示宿主没有任何可信根目录 → 默认拒绝。 */
+  roots: readonly string[] | null
+}
+
+/** 把路径折叠成可与白名单比较的绝对路径(折叠 `..`/`.`/重复分隔符)。 */
+export function resolveRootPath(root: string): string | null {
+  if (typeof root !== 'string' || root.trim() === '') return null
+  const candidate = root.trim()
+  const absolute = candidate.startsWith('/') || /^[A-Za-z]:[\\/]/u.test(candidate) || candidate.startsWith('\\\\')
+  if (!absolute) return null
+  const normalized = normalizePath(candidate)
+  const trimmed = normalized.replace(/[\\/]+$/u, '')
+  if (trimmed === '') return sep
+  if (/^[A-Za-z]:$/u.test(trimmed)) return trimmed + sep
+  return trimmed
+}
+
+/** `resolved` 是否等于 `base` 或位于其下(根目录自带分隔符)。 */
+function isUnder(base: string, resolved: string): boolean {
+  if (resolved === base) return true
+  return base.endsWith(sep) ? resolved.startsWith(base) : resolved.startsWith(base + sep)
+}
+
+/** `resolved` 是否等于 `base` 或位于其下(两者都应已折叠)。 */
+export function isUnderBase(base: string, resolved: string): boolean {
+  return base !== '' && isUnder(base, resolved)
+}
+
+/**
+ * 请求的根目录是否落在允许列表之内。
+ * @param roots - 允许的根目录;`null` 表示宿主无法给出可信根目录。
+ * @returns 只有 `roots` 非空且 `root` 位于其中才为 true(默认拒绝)。
+ */
+export function isRootAllowed(roots: readonly string[] | null, root: string): boolean {
+  if (roots === null || roots.length === 0) return false
+  const resolved = resolveRootPath(root)
+  if (resolved === null) return false
+  return roots.some((candidate) => {
+    const base = resolveRootPath(candidate)
+    return base !== null && isUnder(base, resolved)
+  })
+}
+
+/** 向上找最近的已存在祖先,返回其真实路径;全部缺失返回 null。 */
+async function realpathOfNearest(target: string): Promise<string | null> {
+  let probe = target
+  for (let depth = 0; depth < 64; depth++) {
+    try {
+      return await realpath(probe)
+    } catch {
+      const parent = dirname(probe)
+      if (parent === probe) return null
+      probe = parent
+    }
+  }
+  return null
+}
+
+/**
+ * 目标路径(真实路径)是否仍在根目录(真实路径)之内。
+ *
+ * 用于挡住符号链接逃逸:白名单只比较请求里的字符串根,`/ws/link -> /etc` 这种
+ * 链接会把后续读写带到工作区之外,所以落地前再按 `realpath` 复核一次;
+ * 目标尚不存在(新建文件)时用最近的已存在祖先判定。
+ */
+export async function staysInsideRoot(rootAbs: string, targetAbs: string): Promise<boolean> {
+  let realRoot: string
+  try {
+    realRoot = await realpath(rootAbs)
+  } catch {
+    return false
+  }
+  const realTarget = await realpathOfNearest(targetAbs)
+  if (realTarget === null) return false
+  return isUnderBase(realRoot, realTarget)
+}
+
+/** 拒绝符号链接目标(realpath 已解析,这里防「检查后被替换成链接」的竞态)。 */
+export async function isSymlinkTarget(targetAbs: string): Promise<boolean> {
+  try {
+    const info = await lstat(targetAbs)
+    return info.isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 把「根目录 + 相对路径」解析为绝对路径,并校验 rel 不含危险段。
+ * @returns 绝对路径或错误码(与旧实现一致)。
+ */
+export function resolveRel(root: string, rel: string): { abs: string } | { error: string } {
+  if (root === '') return { error: 'missing-root' }
+  if (rel !== '') {
+    const segs = rel.split('/')
+    if (segs.some((s) => s === '' || s === '.' || s === '..')) return { error: 'bad-rel' }
+  }
+  return { abs: rel === '' ? root : root.replace(/\/+$/u, '') + '/' + rel }
+}
+
+/** 文件的新鲜度标记:大小 + mtime(不解析、只做相等比较)。 */
+export function versionOf(info: { size: number; mtimeMs: number }): string {
+  return `${String(info.size)}:${String(Math.trunc(info.mtimeMs))}`
+}
+
+/** 读取请求里的字符串字段;缺失或类型不对返回 undefined。 */
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+/** 读取可选数字(有限非负);其他值忽略,而非让整次调用崩掉。 */
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+/**
+ * 校验一次写入请求的字段形状(SRC 回退不做类型校验,这里是唯一兜底)。
+ * @throws RemoteError(`workspace-explorer/bad-request`) 字段缺失或类型不对。
+ */
+export function parseWriteRequest(raw: unknown): WriteRequest {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new RemoteError('workspace-explorer/bad-request', 'write requires a request object', {})
+  }
+  const value = raw as Record<string, unknown>
+  const root = optionalString(value.root)
+  const rel = optionalString(value.rel)
+  const content = optionalString(value.content)
+  if (root === undefined || root === '') {
+    throw new RemoteError('workspace-explorer/bad-request', 'write.root must be a non-empty string', { field: 'root' })
+  }
+  if (rel === undefined) {
+    throw new RemoteError('workspace-explorer/bad-request', 'write.rel must be a string', { field: 'rel' })
+  }
+  if (content === undefined) {
+    throw new RemoteError('workspace-explorer/bad-request', 'write.content must be a string', { field: 'content' })
+  }
+  const expectedSize = optionalNumber(value.expectedSize)
+  const expectedVersion = optionalString(value.expectedVersion)
+  const sessionId = optionalString(value.sessionId)
+  return {
+    root, rel, content,
+    ...(expectedSize === undefined ? {} : { expectedSize }),
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+  }
+}
+
+/** 校验一次内容搜索请求的字段形状。 */
+export function parseContentSearchRequest(raw: unknown): ContentSearchRequest {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new RemoteError('workspace-explorer/bad-request', 'contentSearch requires a request object', {})
+  }
+  const value = raw as Record<string, unknown>
+  const root = optionalString(value.root)
+  const query = optionalString(value.query)
+  if (root === undefined || root === '') {
+    throw new RemoteError('workspace-explorer/bad-request', 'contentSearch.root must be a non-empty string', { field: 'root' })
+  }
+  if (query === undefined) {
+    throw new RemoteError('workspace-explorer/bad-request', 'contentSearch.query must be a string', { field: 'query' })
+  }
+  const ignore = Array.isArray(value.ignore)
+    ? value.ignore.filter((entry): entry is string => typeof entry === 'string' && entry !== '')
+    : undefined
+  const sessionId = optionalString(value.sessionId)
+  return { root, query, ...(ignore === undefined ? {} : { ignore }), ...(sessionId === undefined ? {} : { sessionId }) }
+}
+
+/**
+ * 写入一个工作区文件(纯函数,便于单元测试)。
+ *
+ * 顺序:根白名单 → `resolveRel` → realpath 包含性 → 符号链接目标 → 体积上限
+ * → 冲突检测 → 原子替换。任何一步失败都抛 `RemoteError`,不落半份内容。
+ *
+ * @param request - 已通过 {@link parseWriteRequest} 的请求。
+ * @param hooks - 允许根目录。
+ * @returns 写入后的大小、版本与绝对路径。
+ */
+export async function writeWorkspaceFile(request: WriteRequest, hooks: WriteHooks): Promise<WriteResult> {
+  if (!isRootAllowed(hooks.roots, request.root)) {
+    throw new RemoteError('workspace-explorer/root-not-allowed', `write root is not an allowed workspace: ${request.root}`, { root: request.root })
+  }
+  const resolved = resolveRel(request.root, request.rel)
+  if ('error' in resolved) {
+    throw new RemoteError('workspace-explorer/path-escapes-root', `invalid relative path: ${request.rel}`, { path: request.rel })
+  }
+  const abs = resolved.abs
+  if (!await staysInsideRoot(request.root, abs)) {
+    throw new RemoteError('workspace-explorer/path-escapes-root', `path escapes its workspace: ${request.rel}`, { path: abs })
+  }
+  if (await isSymlinkTarget(abs)) {
+    throw new RemoteError('workspace-explorer/symlink-target', `refusing to write through a symlink: ${request.rel}`, { path: abs })
+  }
+  const size = Buffer.byteLength(request.content, 'utf-8')
+  if (size > WRITE_MAX_BYTES) {
+    throw new RemoteError('workspace-explorer/too-large', `content is ${String(size)} bytes; the cap is ${String(WRITE_MAX_BYTES)}`, { size, limit: WRITE_MAX_BYTES })
+  }
+  let previous: { size: number; mtimeMs: number; mode: number } | null = null
+  try {
+    const info = await stat(abs)
+    previous = { size: info.size, mtimeMs: info.mtimeMs, mode: info.mode & 0o777 }
+  } catch {
+    // 文件不存在 → 新建,允许写入。
+    previous = null
+  }
+  if (previous !== null && request.expectedVersion !== undefined && versionOf(previous) !== request.expectedVersion) {
+    throw new RemoteError('workspace-explorer/file-changed', 'file changed on disk since it was opened', {
+      currentSize: previous.size,
+      currentVersion: versionOf(previous),
+    })
+  }
+  if (previous !== null && request.expectedSize !== undefined && previous.size !== request.expectedSize) {
+    throw new RemoteError('workspace-explorer/file-changed', 'file changed on disk since it was opened', {
+      currentSize: previous.size,
+      currentVersion: versionOf(previous),
+    })
+  }
+  try {
+    // 原子替换:同目录临时文件 + rename,读者只会看到旧内容或完整新内容;符号链接
+    // 目标本身已被 rename 替换(且上面已拒绝 symlink 目标)。保留原文件权限位。
+    await writeFileAtomic(abs, request.content, { mode: previous?.mode ?? 0o644 })
+  } catch (error) {
+    throw new RemoteError('workspace-explorer/write-failed', error instanceof Error ? error.message : String(error), {
+      reason: error instanceof Error ? error.message : String(error),
+    })
+  }
+  const info = await stat(abs)
+  return { size: info.size, version: versionOf(info), path: abs }
+}
+
+/** Host 半区的可选服务集合(缺哪个就退化为更窄的能力,而不是让插件挂载失败)。 */
+interface ExplorerHostServices {
+  registry?: WorkspaceRegistryLike
+  sandbox?: SandboxPolicyLike
+  sessions?: SessionsLike
+  subprocess?: Pick<SubprocessRuntime, 'spawn'>
+}
+
+/**
+ * `workspaceExplorer` Remote 服务。
+ *
+ * 继承平台的 `TypertRemoteService` 并用 `@Remote` 标记公开方法:网关的 SRC
+ * 反射回退据此发现 endpoint(`typertRemote` 绑定 + 原型上的方法标记),
+ * 无需构建期生成产物。方法参数必须是简单标识符(SRC 的限制),因此对外形状是
+ * `write(request, signal)` / `contentSearch(request, signal)`,wire 字段名 `request`。
+ */
+export class WorkspaceExplorerService extends TypertRemoteService {
+  private readonly services: ExplorerHostServices = {}
+
+  /**
+   * @param ctx - 插件入口的 Cordis Context。
+   */
+  constructor(ctx: Context) {
+    super(ctx, EXPLORER_NAMESPACE)
+    // 逐个懒注入:缺服务时该能力自然退化,不让整个插件挂载失败。
+    ctx.inject(['workspaceRegistry'], (scope) => {
+      const registry = (scope as unknown as { workspaceRegistry?: WorkspaceRegistryLike }).workspaceRegistry
+      if (registry !== undefined && typeof registry.list === 'function') this.services.registry = registry
+    })
+    ctx.inject(['sandboxPolicy'], (scope) => {
+      const sandbox = (scope as unknown as { sandboxPolicy?: SandboxPolicyLike }).sandboxPolicy
+      if (sandbox !== undefined && typeof sandbox.workspaceRoot === 'string') this.services.sandbox = sandbox
+    })
+    ctx.inject(['sessions'], (scope) => {
+      const sessions = (scope as unknown as { sessions?: SessionsLike }).sessions
+      if (sessions !== undefined && typeof sessions.get === 'function') this.services.sessions = sessions
+    })
+    ctx.inject(['subprocess'], (scope) => {
+      const subprocess = (scope as unknown as { subprocess?: Pick<SubprocessRuntime, 'spawn'> }).subprocess
+      if (subprocess !== undefined && typeof subprocess.spawn === 'function') this.services.subprocess = subprocess
+    })
+  }
+
+  /**
+   * 本次调用允许的根目录:登记工作区 ∪ 部署 workspace 根 ∪ Session cwd。
+   * @returns 允许的根目录;一个都取不到时返回 `null`(默认拒绝写入)。
+   */
+  private explorerRoots(sessionId?: string): readonly string[] | null {
+    const roots = new Set<string>()
+    const registry = this.services.registry
+    if (registry !== undefined) {
+      try {
+        for (const workspace of registry.list()) {
+          if (typeof workspace.path === 'string' && workspace.path !== '') roots.add(workspace.path)
+        }
+      } catch {
+        // 注册表就绪前的瞬时错误:不让它把已确认的其它根一起丢掉。
+      }
+    }
+    const sandboxRoot = this.services.sandbox?.workspaceRoot
+    if (typeof sandboxRoot === 'string' && sandboxRoot !== '') roots.add(sandboxRoot)
+    if (sessionId !== undefined && sessionId !== '') {
+      try {
+        const cwd = this.services.sessions?.get(sessionId)?.header?.cwd
+        if (typeof cwd === 'string' && cwd !== '') roots.add(cwd)
+      } catch {
+        // Session 未就绪/已结束:忽略它,由其它根决定是否允许。
+      }
+    }
+    return roots.size === 0 ? null : [...roots]
+  }
+
+  /**
+   * 保存一个工作区文本文件。
+   * @param request - 根目录、相对路径、完整内容与可选的冲突检测字段。
+   * @param signal - 调用方的取消信号(写入开始后由原子替换自行完成)。
+   * @returns 写入后的大小、版本与绝对路径。
+   */
+  @Remote
+  async write(request: WriteRequest, signal: AbortSignal): Promise<WriteResult> {
+    const parsed = parseWriteRequest(request)
+    signal.throwIfAborted()
+    return writeWorkspaceFile(parsed, { roots: this.explorerRoots(parsed.sessionId) })
+  }
+
+  /**
+   * 在工作区内做内容搜索(平台打包 ripgrep)。
+   * @param request - 根目录、查询串与额外忽略目录。
+   * @param signal - 取消信号:直接终止 ripgrep 子进程。
+   * @returns 命中、扫描文件数与截断标记。
+   */
+  @Remote
+  async contentSearch(request: ContentSearchRequest, signal: AbortSignal): Promise<ContentSearchResult> {
+    const parsed = parseContentSearchRequest(request)
+    const roots = this.explorerRoots(parsed.sessionId)
+    if (!isRootAllowed(roots, parsed.root)) {
+      throw new RemoteError('workspace-explorer/root-not-allowed', `search root is not an allowed workspace: ${parsed.root}`, { root: parsed.root })
+    }
+    const subprocess = this.services.subprocess
+    if (subprocess === undefined) {
+      throw new RemoteError('workspace-explorer/search-unavailable', 'the host has no subprocess service; content search is unavailable', {})
+    }
+    const options: SearchOptions = {}
+    const result = await searchContent(subprocess, parsed.root, { root: parsed.root, query: parsed.query, ...(parsed.ignore === undefined ? {} : { ignore: parsed.ignore }) }, options, signal)
+    if (!result.ok) {
+      throw new RemoteError('workspace-explorer/search-failed', result.error ?? 'content search failed', { reason: result.error })
+    }
+    return result
+  }
+}

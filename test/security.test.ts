@@ -1,78 +1,17 @@
+/**
+ * 路径安全(0.14 由 HTTP 路由守卫迁移到 Remote 方法)单元测试:
+ * 根目录白名单 / `resolveRel` / realpath 包含性 / 符号链接目标拒绝。
+ *
+ * 这些检查现在是 `workspaceExplorer.write` 的唯一安全边界(SRC 回退不做业务
+ * 校验),所以覆盖必须完整。
+ */
 import { describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  guardRequest, headerValue, isLoopbackOrigin, isRootAllowed, isSymlinkTarget, registeredWorkspaceRoots,
-  resolveRootPath, staysInsideRoot,
-} from '../src/index'
-import type { WsHttpRequest } from '../src/index'
-
-/** 最小请求替身:门禁只读 method/headers。 */
-function request(over: { method?: string; headers?: Record<string, string | string[] | undefined> } = {}): WsHttpRequest {
-  return {
-    method: over.method ?? 'POST',
-    headers: over.headers ?? { 'content-type': 'application/json' },
-    async *[Symbol.asyncIterator]() { /* no body */ },
-  }
-}
-
-describe('headerValue', () => {
-  it('reads plain and array header values', () => {
-    expect(headerValue(request({ headers: { 'content-type': 'application/json' } }), 'content-type')).toBe('application/json')
-    expect(headerValue(request({ headers: { origin: ['http://127.0.0.1:1', 'http://x'] } }), 'origin')).toBe('http://127.0.0.1:1')
-    expect(headerValue(request({ headers: {} }), 'origin')).toBeUndefined()
-  })
-})
-
-describe('isLoopbackOrigin', () => {
-  it('accepts loopback origins on any port', () => {
-    expect(isLoopbackOrigin('http://127.0.0.1:55829')).toBe(true)
-    expect(isLoopbackOrigin('http://localhost:3000')).toBe(true)
-    expect(isLoopbackOrigin('http://[::1]:55829')).toBe(true)
-  })
-
-  it('rejects remote, file and malformed origins', () => {
-    expect(isLoopbackOrigin('https://evil.example')).toBe(false)
-    expect(isLoopbackOrigin('null')).toBe(false)
-    expect(isLoopbackOrigin('file:///tmp/x.html')).toBe(false)
-  })
-})
-
-describe('guardRequest', () => {
-  it('accepts a same-origin JSON POST', () => {
-    expect(guardRequest(request())).toBeNull()
-    expect(guardRequest(request({ headers: { 'content-type': 'application/json; charset=utf-8', origin: 'http://127.0.0.1:55829' } }))).toBeNull()
-  })
-
-  it('rejects non-POST methods', () => {
-    expect(guardRequest(request({ method: 'GET' }))).toEqual({ status: 405, error: 'method-not-allowed' })
-  })
-
-  it('rejects a cross-site origin', () => {
-    expect(guardRequest(request({ headers: { 'content-type': 'application/json', origin: 'https://evil.example' } })))
-      .toEqual({ status: 403, error: 'origin-not-allowed' })
-  })
-
-  it('accepts an opaque null origin (Electron file://) only with a JSON body', () => {
-    expect(guardRequest(request({ headers: { 'content-type': 'application/json', origin: 'null' } }))).toBeNull()
-    expect(guardRequest(request({ headers: { 'content-type': 'text/plain', origin: 'null' } })))
-      .toEqual({ status: 415, error: 'unsupported-media-type' })
-  })
-
-  it('rejects requests the browser marks as cross-site', () => {
-    expect(guardRequest(request({ headers: { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' } })))
-      .toEqual({ status: 403, error: 'cross-site-not-allowed' })
-    expect(guardRequest(request({ headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' } }))).toBeNull()
-  })
-
-  it('rejects non-JSON content types, which is what stops cross-site simple requests', () => {
-    for (const contentType of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', '']) {
-      expect(guardRequest(request({ headers: { 'content-type': contentType } })))
-        .toEqual({ status: 415, error: 'unsupported-media-type' })
-    }
-  })
-})
+  isRootAllowed, isSymlinkTarget, isUnderBase, resolveRel, resolveRootPath, staysInsideRoot,
+} from '../src/host/remote'
 
 describe('resolveRootPath', () => {
   it('collapses dot segments and duplicate separators', () => {
@@ -91,32 +30,9 @@ describe('resolveRootPath', () => {
     expect(resolveRootPath('relative/dir')).toBeNull()
     expect(resolveRootPath('./ws')).toBeNull()
   })
-
-  it('allows the filesystem root to be a registered workspace', () => {
-    expect(isRootAllowed(['/'], '/etc')).toBe(true)
-    expect(isRootAllowed(['/'], '/')).toBe(true)
-  })
 })
 
-describe('registeredWorkspaceRoots / isRootAllowed', () => {
-  const ctxWith = (registry: unknown): { get(name: string): unknown } => ({ get: () => registry })
-
-  it('returns null when the host has no workspace registry', () => {
-    expect(registeredWorkspaceRoots(ctxWith(undefined))).toBeNull()
-  })
-
-  it('lists registered workspace paths', () => {
-    expect(registeredWorkspaceRoots(ctxWith({ list: () => [{ path: '/a' }, { path: '/b' }] }))).toEqual(['/a', '/b'])
-  })
-
-  it('treats a throwing registry as an empty allowlist', () => {
-    expect(registeredWorkspaceRoots(ctxWith({ list: () => { throw new Error('not ready') } }))).toEqual([])
-  })
-
-  it('allows any root when no registry exists (legacy hosts)', () => {
-    expect(isRootAllowed(null, '/anything')).toBe(true)
-  })
-
+describe('isRootAllowed', () => {
   it('allows a registered workspace and its descendants only', () => {
     const roots = ['/ws', '/other/']
     expect(isRootAllowed(roots, '/ws')).toBe(true)
@@ -132,8 +48,49 @@ describe('registeredWorkspaceRoots / isRootAllowed', () => {
     expect(isRootAllowed(['/ws'], '')).toBe(false)
   })
 
-  it('rejects every root when the registry reported none', () => {
+  it('defaults to deny: no roots or an empty allowlist rejects everything', () => {
+    expect(isRootAllowed(null, '/ws')).toBe(false)
     expect(isRootAllowed([], '/ws')).toBe(false)
+  })
+
+  it('allows the filesystem root when it is an allowed root', () => {
+    expect(isRootAllowed(['/'], '/etc')).toBe(true)
+    expect(isRootAllowed(['/'], '/')).toBe(true)
+  })
+})
+
+describe('isUnderBase', () => {
+  it('accepts equality and children but not lookalikes', () => {
+    expect(isUnderBase('/ws', '/ws')).toBe(true)
+    expect(isUnderBase('/ws', '/ws/a')).toBe(true)
+    expect(isUnderBase('/ws', '/wsx')).toBe(false)
+    expect(isUnderBase('', '/ws')).toBe(false)
+  })
+})
+
+describe('resolveRel', () => {
+  it('rejects a missing root', () => {
+    expect(resolveRel('', 'a')).toEqual({ error: 'missing-root' })
+  })
+
+  it('rejects dangerous relative path segments', () => {
+    expect(resolveRel('/ws', '../x')).toEqual({ error: 'bad-rel' })
+    expect(resolveRel('/ws', 'a/../b')).toEqual({ error: 'bad-rel' })
+    expect(resolveRel('/ws', 'a//b')).toEqual({ error: 'bad-rel' })
+    expect(resolveRel('/ws', 'a/./b')).toEqual({ error: 'bad-rel' })
+    expect(resolveRel('/ws', './a')).toEqual({ error: 'bad-rel' })
+  })
+
+  it('resolves a normal relative path inside the root', () => {
+    expect(resolveRel('/ws', 'a/b.ts')).toEqual({ abs: '/ws/a/b.ts' })
+  })
+
+  it('normalizes a trailing slash on the root', () => {
+    expect(resolveRel('/ws/', 'a')).toEqual({ abs: '/ws/a' })
+  })
+
+  it('returns the root unchanged for an empty rel', () => {
+    expect(resolveRel('/ws', '')).toEqual({ abs: '/ws' })
   })
 })
 
@@ -192,7 +149,9 @@ describe('staysInsideRoot (realpath containment)', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+})
 
+describe('isSymlinkTarget', () => {
   it('detects a symlink write target', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dshwe-sec-'))
     try {

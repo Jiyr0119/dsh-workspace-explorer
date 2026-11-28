@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  childRel, isInsideRoot, isNotTextCode, joinPages, normalizeRoot, NOT_TEXT_CODE, pageOf,
-  shouldFallbackToLegacy, toPlatformEntries,
+  childRel, EXPLORER_CONTRIBUTION, EXPLORER_NAMESPACE, explorerHostFace, isInsideRoot, isNotTextCode, joinPages,
+  normalizeRoot, NOT_TEXT_CODE, pageOf, remoteContentSearch, remoteWrite, setExplorerFace, toPlatformEntries,
 } from '../src/client/platform'
+import type { ExplorerFace, ExplorerRemoteLike } from '../src/client/platform'
 import type { WorkspaceFileText } from '@deepseek-ai/dsh-api-workspace-files/types'
 
 describe('normalizeRoot / childRel / isInsideRoot', () => {
@@ -122,17 +123,6 @@ describe('failure classification', () => {
     expect(isNotTextCode(NOT_TEXT_CODE)).toBe(true)
     expect(isNotTextCode('workspace-file/too-large')).toBe(false)
   })
-
-  it('falls back for assembly failures and narrower non-policy refusals, never for policy refusals', () => {
-    expect(shouldFallbackToLegacy('no-remote')).toBe(true)
-    expect(shouldFallbackToLegacy('workspace-file/unknown-workspace')).toBe(true)
-    expect(shouldFallbackToLegacy('workspace-file/outside-workspace')).toBe(true)
-    expect(shouldFallbackToLegacy('gateway/lookup-not-found')).toBe(true)
-    expect(shouldFallbackToLegacy('workspace-file/not-text')).toBe(false)
-    expect(shouldFallbackToLegacy('workspace-file/too-large')).toBe(false)
-    // 平台拒绝末端符号链接,但工作区内的链接文件应当仍能预览(Host 旧通道有 realpath 复核)
-    expect(shouldFallbackToLegacy('workspace-file/not-regular-file')).toBe(true)
-  })
 })
 
 // ---------------------------------------------------------------------------
@@ -235,8 +225,6 @@ describe('remoteWholeText contract', () => {
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('workspace-file/too-large')
-    // 关键:这个失败码不属于「可回退」,调用方不得拿旧通道的一页内容当全文
-    expect(shouldFallbackToLegacy(result.code)).toBe(false)
   })
 
   it('refuses when the page budget runs out before eof', async () => {
@@ -295,7 +283,6 @@ describe('remoteList contract', () => {
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('workspace-file/outside-workspace')
-    expect(shouldFallbackToLegacy(result.code)).toBe(true)
   })
 })
 
@@ -323,12 +310,160 @@ describe('remoteSearchNames contract', () => {
     expect(result.matches).toEqual([{ path: 'src/a.ts', type: 'file' }, { path: 'src', type: 'directory' }])
   })
 
-  it('surfaces a search failure code so callers can fall back to the tree', async () => {
+  it('surfaces a search failure code unchanged', async () => {
     const { face } = fakeFace({ searches: [{ ok: false, error: { code: 'workspace-file/search-failed' } }] })
     setWorkspaceFilesFace(face)
     const result = await remoteSearchNames('s1', 'a')
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('workspace-file/search-failed')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// `workspaceExplorer` Remote contribution 契约(0.14:写入 / 内容搜索走自己的命名空间)
+// ---------------------------------------------------------------------------
+
+describe('EXPLORER_CONTRIBUTION', () => {
+  it('owns the workspaceExplorer namespace and both direct endpoints', () => {
+    expect(EXPLORER_CONTRIBUTION.package).toBe('@jiyr0119/dsh-workspace-explorer')
+    expect(EXPLORER_CONTRIBUTION.descriptors.map((descriptor) => `${descriptor.namespace}/${descriptor.method}`)).toEqual([
+      `${EXPLORER_NAMESPACE}/write`,
+      `${EXPLORER_NAMESPACE}/contentSearch`,
+    ])
+    for (const descriptor of EXPLORER_CONTRIBUTION.descriptors) {
+      expect(descriptor.invocation.kind).toBe('direct')
+      expect(descriptor.service).toBe(EXPLORER_NAMESPACE)
+      expect(descriptor.id.startsWith(`${EXPLORER_CONTRIBUTION.package}#`)).toBe(true)
+      expect(descriptor.cancellation).toEqual({ parameter: 'signal' })
+    }
+  })
+
+  it('uses a single `request` wire argument with a strict codec (the $mount requirement)', () => {
+    for (const descriptor of EXPLORER_CONTRIBUTION.descriptors) {
+      expect(descriptor.parameters).toHaveLength(1)
+      const [parameter] = descriptor.parameters
+      expect(parameter?.name).toBe('request')
+      expect(parameter?.wire).toBe('request')
+      expect(parameter?.source).toBe('json')
+      expect(parameter?.codec.mode).toBe('strict')
+      expect(typeof parameter?.codec.create).toBe('function')
+      expect(typeof parameter?.codec.typeSymbol).toBe('string')
+      expect(descriptor.result.mode).toBe('strict')
+      expect(typeof descriptor.result.create).toBe('function')
+    }
+  })
+
+  it('exposes real parsers that refuse malformed input', () => {
+    const [write, search] = EXPLORER_CONTRIBUTION.descriptors
+    const writeRequest = write?.parameters[0]?.codec.create()
+    expect(writeRequest?.parse({ root: '/ws', rel: 'a.txt', content: 'x' })).toEqual({ root: '/ws', rel: 'a.txt', content: 'x' })
+    expect(() => writeRequest?.parse({ root: '/ws' })).toThrow(/write.request.rel/)
+    const searchRequest = search?.parameters[0]?.codec.create()
+    expect(searchRequest?.parse({ root: '/ws', query: 'q', ignore: ['node_modules'] }))
+      .toEqual({ root: '/ws', query: 'q', ignore: ['node_modules'] })
+    expect(() => searchRequest?.parse({ root: '/ws', query: 1 })).toThrow(/contentSearch.request.query/)
+  })
+})
+
+describe('explorer face registry + remote calls', () => {
+  const writeFace = (result: unknown): ExplorerFace => ({
+    write: async () => result as never,
+    contentSearch: async () => ({ ok: true, value: { hits: [], scanned: 0, truncated: false } }),
+  })
+
+  afterEach(() => setExplorerFace(null))
+
+  it('reports no-remote before any face is mounted', async () => {
+    expect(explorerHostFace()).toBeNull()
+    expect(await remoteWrite({ root: '/ws', rel: 'a', content: 'x' })).toMatchObject({ ok: false, code: 'no-remote' })
+    expect(await remoteContentSearch({ root: '/ws', query: 'x' })).toMatchObject({ ok: false, code: 'no-remote' })
+  })
+
+  it('maps a successful write result', async () => {
+    setExplorerFace(writeFace({ ok: true, value: { size: 3, version: '3:1', path: '/ws/a.txt' } }))
+    expect(await remoteWrite({ root: '/ws', rel: 'a.txt', content: 'abc' })).toEqual({ ok: true, size: 3, version: '3:1' })
+  })
+
+  it('passes a typed Host failure code through (file-changed)', async () => {
+    setExplorerFace(writeFace({ ok: false, error: { code: 'workspace-explorer/file-changed', message: 'conflict' } }))
+    const result = await remoteWrite({ root: '/ws', rel: 'a.txt', content: 'x' })
+    expect(result).toMatchObject({ ok: false, code: 'workspace-explorer/file-changed', error: 'conflict' })
+  })
+
+  it('rejects a malformed write response instead of reporting success', async () => {
+    setExplorerFace(writeFace({ ok: true, value: { size: 'nope' } }))
+    expect(await remoteWrite({ root: '/ws', rel: 'a.txt', content: 'x' })).toMatchObject({ ok: false, code: 'bad-response' })
+  })
+
+  it('folds a carrier throw into the failure branch', async () => {
+    setExplorerFace({ write: async () => { throw new Error('offline') }, contentSearch: async () => ({ ok: true, value: { hits: [], scanned: 0, truncated: false } }) })
+    expect(await remoteWrite({ root: '/ws', rel: 'a.txt', content: 'x' })).toMatchObject({ ok: false, code: 'local-error', error: 'offline' })
+  })
+
+  it('maps content search hits and passes failures through', async () => {
+    const hit = { rel: 'a.ts', name: 'a.ts', line: 2, text: 'lookup', start: 0, end: 6 }
+    setExplorerFace({
+      write: async () => ({ ok: false, error: { code: 'x' } }),
+      contentSearch: async () => ({ ok: true, value: { hits: [hit], scanned: 4, truncated: true } }),
+    })
+    expect(await remoteContentSearch({ root: '/ws', query: 'lookup' })).toEqual({ ok: true, hits: [hit], scanned: 4, truncated: true })
+    setExplorerFace({
+      write: async () => ({ ok: false, error: { code: 'x' } }),
+      contentSearch: async () => ({ ok: false, error: { code: 'workspace-explorer/search-failed', message: 'boom' } }),
+    })
+    expect(await remoteContentSearch({ root: '/ws', query: 'lookup' })).toMatchObject({ ok: false, code: 'workspace-explorer/search-failed' })
+  })
+})
+
+describe('explorer face edge cases', () => {
+  afterEach(() => setExplorerFace(null))
+
+  it('keeps the face registered until it is explicitly cleared', () => {
+    const face: ExplorerFace = {
+      write: async () => ({ ok: true, value: { size: 0, version: '0:0', path: '/ws/a' } }),
+      contentSearch: async () => ({ ok: true, value: { hits: [], scanned: 0, truncated: false } }),
+    }
+    setExplorerFace(face)
+    expect(explorerHostFace()).toBe(face)
+    setExplorerFace(null)
+    expect(explorerHostFace()).toBeNull()
+  })
+
+  it('rejects a malformed contentSearch response instead of reporting empty hits', async () => {
+    setExplorerFace({
+      write: async () => ({ ok: false, error: { code: 'x' } }),
+      contentSearch: async () => ({ ok: true, value: { hits: 'nope' } as never }),
+    })
+    expect(await remoteContentSearch({ root: '/ws', query: 'q' })).toMatchObject({ ok: false, code: 'bad-response' })
+  })
+
+  it('sends the whole request through to the mounted face', async () => {
+    const seen: unknown[] = []
+    const controller = new AbortController()
+    setExplorerFace({
+      write: async (request, signal) => {
+        seen.push({ request, aborted: signal?.aborted })
+        return { ok: true, value: { size: 1, version: '1:0', path: '/ws/a' } }
+      },
+      contentSearch: async () => ({ ok: true, value: { hits: [], scanned: 0, truncated: false } }),
+    })
+    await remoteWrite({ root: '/ws', rel: 'a', content: 'x', expectedSize: 2, sessionId: 's1' }, controller.signal)
+    expect(seen).toEqual([{ request: { root: '/ws', rel: 'a', content: 'x', expectedSize: 2, sessionId: 's1' }, aborted: false }])
+  })
+})
+
+describe('ExplorerRemoteLike', () => {
+  it('is structurally the slice of ctx.remote the client plugin mounts through', () => {
+    const mounted: unknown[] = []
+    const remote: ExplorerRemoteLike = {
+      async $mount(contribution) {
+        mounted.push(contribution)
+        return async () => {}
+      },
+      get workspaceExplorer() { return undefined },
+    }
+    void remote.$mount(EXPLORER_CONTRIBUTION)
+    expect(mounted).toEqual([EXPLORER_CONTRIBUTION])
   })
 })

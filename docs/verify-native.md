@@ -48,4 +48,4 @@ pnpm remove @jiyr0119/dsh-workspace-explorer
 
 - profile 当前无 node_modules(从未装过插件):`pnpm add` 会拉取依赖,确认 pnpm 可用
 - host 半区注入 `webServer` 的准确性:若挂载报 `service "webServer" is not declared`,说明该 DSH 版本服务名不同,需按当时版本调整(见 `src/index.ts` 的 `inject`)
-- `/dsh-we/api/*` 路由无信任围栏(首版从简),后续按 better-sidebar 的 trust-fence 模式补充
+- Host 已无自建 HTTP 路由:写入/内容搜索走 `workspaceExplorer` Remote(网关负责 Peer/授权/取消);0.14 起不再需要 `webServer`

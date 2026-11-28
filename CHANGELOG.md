@@ -1,5 +1,31 @@
 # Changelog
 
+## [v0.14.0] - 2026-11-28 — Host 变一等 Remote
+
+> 兼容性下限提升到 **0.2.2-rc.5**:第三方 Remote 是通过 rc.5 的 `$mount` 严格描述符与网关 SRC 回退验证的。
+
+### 新功能 Feature
+
+- **`workspaceExplorer` Remote 命名空间** — Host 不再注册任何 `/dsh-we/api/*` HTTP 路由:保存与内容搜索变成两个 `@Remote` 方法,由平台 Typert Gateway 负责 Peer 身份、授权、参数传递、取消与传输;插件不再注入 `webServer`,没有 HTTP 载体也能工作 / **The plugin's own `workspaceExplorer` Remote namespace** — saving and content search are two `@Remote` methods dispatched by the platform Typert Gateway (peer identity, authorization, arguments, cancellation and transport), and the plugin no longer injects `webServer`.
+- **`write`** — 原子替换(`@deepseek-ai/dsh-atomic-write`,保留原文件权限位)、拒绝工作区外路径、拒绝符号链接目标、8MB 上限、按 `expectedSize`/`expectedVersion` 返回带码的 `workspace-explorer/file-changed` 冲突错误;允许根 = 已登记工作区 ∪ 部署沙箱 workspace 根 ∪ Session cwd(取不到任何根即默认拒绝) / **`write`** — atomic replace that keeps the file's mode, refuses paths outside the workspace and symlink targets, caps at 8 MB, and reports a typed `workspace-explorer/file-changed` conflict when `expectedSize`/`expectedVersion` no longer match; allowed roots are registered workspaces ∪ the deployment sandbox root ∪ the Session cwd, with default-deny when none resolve.
+- **`contentSearch`** — 内容搜索改用平台打包 ripgrep(`@deepseek-ai/dsh-util-ripgrep` + `ctx.subprocess`):有界(命中/单文件/单文件大小/扫描数/超时)、可取消(直接终止 rg)、跳过噪声目录、隐藏文件可搜;结果形状(`hits[{rel,name,line,text,start,end}]`、`scanned`、`truncated`)保持不变 / **`contentSearch`** — workspace content search over packaged ripgrep (`dsh-util-ripgrep` + `ctx.subprocess`), bounded and cancellable, skipping noise directories while keeping hidden files, with the existing result shape.
+
+### 移除 Removed
+
+- **全部 `/dsh-we/api/*` 路由与手写门禁** — `createRoutes` / `guardRequest` / `sameOrigin` / `headerValue` / `isLoopbackOrigin` / `isRootAllowed` / `resolveRootPath` / `staysInsideRoot` / `isSymlinkTarget` / `registeredWorkspaceRoots` / 写入上限常量(检查本身保留,迁到 Remote 方法)/ 所有自建 JSON 路由及其 `webServer` 注入 / **All hand-rolled routes and request gates** — the route table, CSRF/Origin/content-type gate, workspace allowlist and realpath/symlink helpers move into the Remote method (their safety checks stay, covered by unit tests); no `webServer` inject remains.
+- **客户端旧 HTTP 通道** — `api()`、`list`/`peek`/`tree`/`config` 的旧调用点、`shouldFallbackToLegacy` 回退策略、`fetchAllFiles`/树遍历缓存一并删除;列表/读取/按名搜索只走 `workspaceFiles`,写入/内容搜索只走 `workspaceExplorer`,失败如实展示 / **The client's legacy HTTP channel** — the fetch helper, every `/dsh-we/api/*` call site, the legacy fallback policy and the tree-crawl cache are gone; platform Remotes are the only data channel.
+- **Host 死代码** — `listDir` / `readLinesPage` / `pageScanLarge` / `sniffBinary` / `buildTreeNodes` / 行索引缓存 / `/config` 运行期配置写入(设置仍由 `Config` schema + `configForms` 负责)/ **Dead host code** — directory listing, paged scanning, binary sniffing, tree building, the line-offset cache and the runtime `/config` mutation.
+
+### 说明 Notes
+
+- **为什么手写 contribution**:官方 Typert 生成器(`@deepseek-ai/dsh-typert-generator@0.2.2-rc.5`)只分析 DSH 单仓布局(`tsconfig.host.json` + `packages/` 项目引用),独立包无法运行它;因此 Host 走网关的 SRC 反射回退(文档化的降级路径,参数由业务方法显式校验),客户端手写一份与生成产物同形的 strict-descriptor contribution 并在自己的 client 插件里 `ctx.remote.$mount`(平台只在 `dsh-api-remotes` 里静态挂载内置命名空间)。证据与边界见 [`docs/native-package.md`](./docs/native-package.md) / **Why the descriptors are hand-written** — the upstream generator only analyzes the DSH monorepo layout, so the Host relies on the Gateway's documented SRC reflection fallback (each method validates its own input) and the Client mounts a hand-written contribution with the same shape and strict codecs from its own plugin.
+- `dsh-host-webserver` devDependency removed; new build-time-only devDependencies: `@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-util-ripgrep`、`@deepseek-ai/dsh-atomic-write`、`@deepseek-ai/dsh-subprocess`。它们是 DSH 安装树里的共享包(运行时由 `dsh-app-boot` 的安装优先解析供给 profile 插件),因此构建期外置、不进本包运行时依赖。
+- 标准 TS 装饰器(`@Remote`)由构建配置里的 TypeScript 转换插件下放(rolldown/oxc 与 esbuild 都不认 ES 装饰器语法);vitest 用同一份转换,保证测试跑的是真实源码。
+
+### 测试 Tests
+
+- 178 个用例 / 9 个文件:新增 Remote 契约与写入安全(`test/remote.test.ts`,19)、ripgrep 搜索(`test/search.test.ts`,22)、explorer contribution/失败码(`test/platform.test.ts`)、挂载接线(`test/wiring.test.ts`);随自研路由删除的 `test/routes.test.ts` 与 `test/host.test.ts` 一并下线 / 178 cases across 9 files, with new coverage for the Remote contract, write safety, ripgrep search, the hand-written contribution and the mount wiring; the route and legacy-host suites were deleted with the surface they covered.
+
 ## [v0.13.0] - 2026-11-28 — 平台收尾
 
 ### 新功能 Feature

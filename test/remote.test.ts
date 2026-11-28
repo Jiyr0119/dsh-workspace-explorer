@@ -1,0 +1,357 @@
+/**
+ * `workspaceExplorer` Remote 服务契约与写入安全测试。
+ *
+ * 这里覆盖三件事:
+ * 1. Host 半区确实是网关 SRC 反射能发现的形状(`typertRemote` 绑定 + 原型上的
+ *    direct 方法标记 + 简单标识符参数);
+ * 2. 写入的全部安全/一致性检查(根白名单、越界、符号链接、体积、冲突、原子替换);
+ * 3. 服务级门禁:内容搜索在根不允许 / 没有子进程服务时给出稳定错误码。
+ */
+import { describe, expect, it } from 'vitest'
+import { mkdtemp, chmod, lstat, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
+import {
+  EXPLORER_NAMESPACE, WRITE_MAX_BYTES, WorkspaceExplorerService, parseContentSearchRequest, parseWriteRequest,
+  versionOf, writeWorkspaceFile, type WorkspaceRegistryLike,
+} from '../src/host/remote'
+
+/** 假 Cordis Context:记录 service 注册,并按需同步回调 `ctx.inject`。 */
+interface FakeContext {
+  readonly ctx: unknown
+  readonly provided: Map<string, unknown>
+  readonly injected: string[][]
+}
+
+function fakeContext(services: Record<string, unknown> = {}): FakeContext {
+  const provided = new Map<string, unknown>()
+  const injected: string[][] = []
+  const scopeFor = (deps: string[]): Record<string, unknown> => {
+    const scope: Record<string, unknown> = {
+      effect(fn: () => () => void): () => void { return fn() },
+      inject: (inner: string[], callback: (child: unknown) => unknown) => {
+        injected.push(inner)
+        return callback(scopeFor(inner))
+      },
+    }
+    for (const dep of deps) scope[dep] = services[dep]
+    return scope
+  }
+  const ctx = {
+    reflect: {
+      props: {},
+      provide(name: string, value: unknown): () => void {
+        provided.set(name, value)
+        return () => { provided.delete(name) }
+      },
+    },
+    root: { reflect: { props: {} } },
+    inject(deps: string[], callback: (child: unknown) => unknown) {
+      injected.push(deps)
+      if (deps.every((dep) => services[dep] !== undefined)) callback(scopeFor(deps))
+      return () => {}
+    },
+  }
+  return { ctx, provided, injected }
+}
+
+/** 建服务并返回实例。 */
+function serviceWith(services: Record<string, unknown> = {}): { service: WorkspaceExplorerService; provided: Map<string, unknown> } {
+  const fake = fakeContext(services)
+  const service = new WorkspaceExplorerService(fake.ctx as never)
+  return { service, provided: fake.provided }
+}
+
+/** 临时工作区夹具。 */
+async function workspace(): Promise<string> {
+  return mkdtemp(join(tmpdir(), 'dshwe-remote-'))
+}
+
+describe('WorkspaceExplorerService contract (SRC reflection surface)', () => {
+  it('registers itself under the workspaceExplorer service key', () => {
+    const { provided } = serviceWith()
+    const service = provided.get(EXPLORER_NAMESPACE)
+    expect(service).toBeInstanceOf(WorkspaceExplorerService)
+  })
+
+  it('carries a typertRemote binding the Gateway can validate', () => {
+    const { provided } = serviceWith()
+    const service = provided.get(EXPLORER_NAMESPACE) as WorkspaceExplorerService
+    expect(service.typertRemote.service).toBe(service)
+    expect(service.typertRemote.serviceKey).toBe(EXPLORER_NAMESPACE)
+    expect(service.typertRemote.namespace).toBe(EXPLORER_NAMESPACE)
+  })
+
+  it('marks exactly the two direct Remote methods', () => {
+    const { provided } = serviceWith()
+    const service = provided.get(EXPLORER_NAMESPACE) as WorkspaceExplorerService
+    const markers = remoteMethods(service).map((marker) => `${marker.method}:${marker.invocation.kind}`)
+    expect(markers).toEqual(['write:direct', 'contentSearch:direct'])
+  })
+
+  it('uses simple identifier parameters, the SRC fallback signature limit', () => {
+    const { provided } = serviceWith()
+    const service = provided.get(EXPLORER_NAMESPACE) as WorkspaceExplorerService
+    for (const method of ['write', 'contentSearch'] as const) {
+      const source = Function.prototype.toString.call(service[method])
+      const open = source.indexOf('(')
+      const close = source.indexOf(')', open + 1)
+      expect(source.slice(open + 1, close).split(',').map((part) => part.trim())).toEqual(['request', 'signal'])
+    }
+  })
+})
+
+describe('parseWriteRequest / parseContentSearchRequest', () => {
+  it('rejects non-objects and missing fields with bad-request', () => {
+    expect(() => parseWriteRequest(null)).toThrowError(/write requires a request object/)
+    expect(() => parseWriteRequest({ rel: 'a' })).toThrowError(/write.root/)
+    expect(() => parseWriteRequest({ root: '/ws' })).toThrowError(/write.rel/)
+    expect(() => parseWriteRequest({ root: '/ws', rel: 'a' })).toThrowError(/write.content/)
+    expect(() => parseContentSearchRequest([])).toThrowError(/contentSearch requires/)
+    expect(() => parseContentSearchRequest({ query: 'x' })).toThrowError(/contentSearch.root/)
+    expect(() => parseContentSearchRequest({ root: '/ws' })).toThrowError(/contentSearch.query/)
+  })
+
+  it('keeps valid optional fields and drops malformed ones', () => {
+    expect(parseWriteRequest({
+      root: '/ws', rel: 'a.txt', content: 'x', expectedSize: 3, expectedVersion: 'v', sessionId: 's1', extra: true,
+    })).toEqual({ root: '/ws', rel: 'a.txt', content: 'x', expectedSize: 3, expectedVersion: 'v', sessionId: 's1' })
+    expect(parseWriteRequest({ root: '/ws', rel: 'a', content: '', expectedSize: Number.NaN })).toEqual({ root: '/ws', rel: 'a', content: '' })
+    expect(parseContentSearchRequest({ root: '/ws', query: 'q', ignore: ['node_modules', 7, ''], sessionId: 's' }))
+      .toEqual({ root: '/ws', query: 'q', ignore: ['node_modules'], sessionId: 's' })
+  })
+})
+
+describe('writeWorkspaceFile safety', () => {
+  it('writes inside an allowed workspace and reports size + version', async () => {
+    const root = await workspace()
+    try {
+      const result = await writeWorkspaceFile({ root, rel: 'a.txt', content: 'hello' }, { roots: [root] })
+      expect(result.path).toBe(join(root, 'a.txt'))
+      expect(result.size).toBe(5)
+      expect(result.version).toMatch(/^5:/)
+      expect(await readFile(result.path, 'utf-8')).toBe('hello')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a root outside the allowlist', async () => {
+    const root = await workspace()
+    try {
+      await expect(writeWorkspaceFile({ root, rel: 'a.txt', content: 'x' }, { roots: ['/elsewhere'] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('defaults to deny when the host has no trustworthy root', async () => {
+    const root = await workspace()
+    try {
+      await expect(writeWorkspaceFile({ root, rel: 'a.txt', content: 'x' }, { roots: null }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects traversal in rel and rels that resolve outside the root', async () => {
+    const root = await workspace()
+    try {
+      await expect(writeWorkspaceFile({ root, rel: '../escape.txt', content: 'x' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/path-escapes-root' })
+      await expect(writeWorkspaceFile({ root, rel: 'a/../../escape.txt', content: 'x' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/path-escapes-root' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a symlinked write target', async () => {
+    const root = await workspace()
+    try {
+      await writeFile(join(root, 'real.txt'), 'real')
+      await symlink(join(root, 'real.txt'), join(root, 'link.txt'))
+      await expect(writeWorkspaceFile({ root, rel: 'link.txt', content: 'x' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/symlink-target' })
+      // 原文件内容不变
+      expect(await readFile(join(root, 'real.txt'), 'utf-8')).toBe('real')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses content above the 8MB cap', async () => {
+    const root = await workspace()
+    try {
+      await expect(writeWorkspaceFile({ root, rel: 'big.txt', content: 'x'.repeat(WRITE_MAX_BYTES + 1) }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/too-large', details: { size: WRITE_MAX_BYTES + 1, limit: WRITE_MAX_BYTES } })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a typed conflict when expectedSize no longer matches', async () => {
+    const root = await workspace()
+    try {
+      await writeFile(join(root, 'a.txt'), 'longer content')
+      await expect(writeWorkspaceFile({ root, rel: 'a.txt', content: 'new', expectedSize: 1 }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/file-changed', details: { currentSize: 14 } })
+      expect(await readFile(join(root, 'a.txt'), 'utf-8')).toBe('longer content')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a typed conflict when expectedVersion no longer matches', async () => {
+    const root = await workspace()
+    try {
+      await writeFile(join(root, 'a.txt'), 'abc')
+      await expect(writeWorkspaceFile({ root, rel: 'a.txt', content: 'new', expectedVersion: '0:0' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/file-changed' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('accepts a matching expectedSize and replaces the content atomically', async () => {
+    const root = await workspace()
+    try {
+      await writeFile(join(root, 'a.txt'), 'abc')
+      const result = await writeWorkspaceFile({ root, rel: 'a.txt', content: 'abcdef', expectedSize: 3 }, { roots: [root] })
+      expect(result.size).toBe(6)
+      expect(await readFile(join(root, 'a.txt'), 'utf-8')).toBe('abcdef')
+      expect(result.version).toBe(versionOf(await lstat(join(root, 'a.txt'))))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves an existing file permission mode across the atomic replace', async () => {
+    const root = await workspace()
+    try {
+      await writeFile(join(root, 'a.sh'), '#!/bin/sh\n')
+      await chmod(join(root, 'a.sh'), 0o640)
+      await writeWorkspaceFile({ root, rel: 'a.sh', content: '#!/bin/sh\necho hi\n' }, { roots: [root] })
+      const mode = (await lstat(join(root, 'a.sh'))).mode & 0o777
+      expect(mode).toBe(0o640)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('write edge cases', () => {
+  it('accepts content exactly at the cap', async () => {
+    const root = await workspace()
+    try {
+      const content = 'x'.repeat(WRITE_MAX_BYTES)
+      const result = await writeWorkspaceFile({ root, rel: 'max.txt', content }, { roots: [root] })
+      expect(result.size).toBe(WRITE_MAX_BYTES)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('allows a new file even when expectedSize is supplied (nothing to conflict with)', async () => {
+    const root = await workspace()
+    try {
+      await expect(writeWorkspaceFile({ root, rel: 'new.txt', content: 'x', expectedSize: 99 }, { roots: [root] }))
+        .resolves.toMatchObject({ size: 1 })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('does not treat a lookalike prefix as an allowed root', async () => {
+    const root = await workspace()
+    try {
+      await expect(writeWorkspaceFile({ root: `${root}evil`, rel: 'a.txt', content: 'x' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to write when the caller already cancelled', async () => {
+    const root = await workspace()
+    try {
+      const controller = new AbortController()
+      controller.abort()
+      const { service } = serviceWith({ sandboxPolicy: { workspaceRoot: root } })
+      await expect(service.write({ root, rel: 'a.txt', content: 'x' }, controller.signal)).rejects.toThrow()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('versionOf changes with size and mtime', () => {
+    expect(versionOf({ size: 3, mtimeMs: 10.9 })).toBe('3:10')
+    expect(versionOf({ size: 4, mtimeMs: 10.9 })).not.toBe(versionOf({ size: 3, mtimeMs: 10.9 }))
+    expect(versionOf({ size: 3, mtimeMs: 11.1 })).not.toBe(versionOf({ size: 3, mtimeMs: 10.9 }))
+  })
+
+  it('treats an empty rel as the root itself (the atomic replace then fails)', async () => {
+    const root = await workspace()
+    try {
+      await expect(writeWorkspaceFile({ root, rel: '', content: 'x' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/write-failed' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('service-level gating', () => {
+  it('derives allowed roots from the workspace registry, sandbox root and session cwd', async () => {
+    const registryRoot = await workspace()
+    const sandboxRoot = await workspace()
+    const sessionRoot = await workspace()
+    const sid = 'session-1'
+    try {
+      const registry: WorkspaceRegistryLike = { list: () => [{ path: registryRoot }] }
+      const { service } = serviceWith({
+        workspaceRegistry: registry,
+        sandboxPolicy: { workspaceRoot: sandboxRoot },
+        sessions: { get: (id: string) => (id === sid ? { header: { cwd: sessionRoot } } : undefined) },
+      })
+      const signal = new AbortController().signal
+      await expect(service.write({ root: registryRoot, rel: 'a.txt', content: 'x' }, signal))
+        .resolves.toMatchObject({ size: 1 })
+      // 部署 workspace 根与 Session cwd 也是允许根
+      await expect(service.write({ root: sandboxRoot, rel: 'a.txt', content: 'x' }, signal))
+        .resolves.toMatchObject({ size: 1 })
+      await expect(service.write({ root: sessionRoot, rel: 'a.txt', content: 'x', sessionId: sid }, signal))
+        .resolves.toMatchObject({ size: 1 })
+      // 未在允许列表里的根(即使它在文件系统上存在)一律拒绝
+      await expect(service.write({ root: '/etc', rel: 'passwd', content: 'x' }, signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+      // Session 未提供时,Session cwd 不参与允许列表
+      await expect(service.write({ root: sessionRoot, rel: 'b.txt', content: 'x', sessionId: 'other' }, signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+    } finally {
+      await rm(registryRoot, { recursive: true, force: true })
+      await rm(sandboxRoot, { recursive: true, force: true })
+      await rm(sessionRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses contentSearch outside the allowed roots', async () => {
+    const { service } = serviceWith({ sandboxPolicy: { workspaceRoot: '/deployment-root' } })
+    await expect(service.contentSearch({ root: '/etc', query: 'x' }, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+  })
+
+  it('reports search-unavailable when the host has no subprocess service', async () => {
+    const root = await workspace()
+    try {
+      const { service } = serviceWith({ sandboxPolicy: { workspaceRoot: root } })
+      await expect(service.contentSearch({ root, query: 'x' }, new AbortController().signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/search-unavailable' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})

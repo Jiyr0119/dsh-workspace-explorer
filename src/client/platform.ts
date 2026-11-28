@@ -8,12 +8,14 @@
  *
  * 本模块把它包成面板需要的最小面:
  * - 只做结构适配,不 import 任何运行时模块(类型全部 `import type`,构建期擦除);
- * - 所有调用都不抛错:失败以 `{ ok: false, error }` 返回,调用方自行回退;
+ * - 所有调用都不抛错:失败以 `{ ok: false, error }` 返回,调用方按失败展示;
  * - 纯映射函数(`childRel` / `toPlatformEntries` / `pageOf` / `joinPages`)
  *   单独导出,便于单元测试。
  *
- * 面板仍保留旧的 `/dsh-we/api/*` 路由通道,仅在平台面**不可用**
- * (旧版 DSH / 组合未挂载 workspace-files)时使用。
+ * 0.14 起写入(``write``)与内容搜索(``contentSearch``)也走 Remote:它们是
+ * 本插件自己贡献的 ``workspaceExplorer`` 命名空间,由本模块挂载并调用。
+ * 平台面**不可用**(旧版 DSH / 组合未挂载对应服务)时不再有任何自建 HTTP
+ * 回退通道,调用方按失败展示。
  *
  * @module @deepseek-ai/dsh-workspace-explorer/client/platform
  */
@@ -88,7 +90,7 @@ function failureOf(error: RemoteFailureLike | undefined, fallback: string): Plat
 
 let face: WorkspaceFilesFace | null = null
 
-/** 注册/注销平台面(`ctx.remote.workspaceFiles`);null 表示回退旧路由。 */
+/** 注册/注销平台面(`ctx.remote.workspaceFiles`);null 表示平台面不可用。 */
 export function setWorkspaceFilesFace(value: WorkspaceFilesFace | null): void {
   face = value
 }
@@ -120,13 +122,13 @@ export function isInsideRoot(root: string, absPath: string): boolean {
   }
 }
 
-/** 面板的目录排序:目录在前,再按名字的自然顺序(与 Host 旧通道一致)。 */
+/** 面板的目录排序:目录在前,再按名字的自然顺序。 */
 export function compareEntries(a: Pick<PlatformEntry, 'name' | 'type'>, b: Pick<PlatformEntry, 'name' | 'type'>): number {
   if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
   return a.name.localeCompare(b.name)
 }
 
-/** 总是忽略的条目:与 Host 旧通道的 `listDir` 保持一致。 */
+/** 总是忽略的条目:与目录树的噪声过滤保持一致。 */
 const ALWAYS_IGNORED = new Set(['.DS_Store'])
 
 /**
@@ -205,27 +207,6 @@ export function isNotTextCode(code: string): boolean {
 }
 
 /**
- * 失败是否应回退到旧 `/dsh-we/api/*` 通道。
- *
- * 只回退两类:
- * - 装配性失败(平台面不存在、不认识这个 Session、根目录不在会话工作区);
- * - 平台能力更窄的**非策略性**拒绝:例如 `read` 拒绝末端符号链接,而旧通道
- *   跟随链接(落地前有 `realpath` 包含性复核,不会读到工作区之外)。
- *
- * 权限、越界、非文本、体积等**策略性**拒绝一律不回退——否则等于绕过平台约束,
- * 而且整读路径会拿半份内容当全文。
- */
-export function shouldFallbackToLegacy(code: string): boolean {
-  return code === 'no-remote'
-    || code === 'workspace-file/unknown-workspace'
-    || code === 'workspace-file/outside-workspace'
-    || code === 'gateway/lookup-not-found'
-    // 平台 read 拒绝末端符号链接;旧通道跟随链接,但落地前有 realpath 包含性复核,
-    // 因此工作区内的符号链接文件仍能预览,指向工作区外的会被 Host 拒绝。
-    || code === 'workspace-file/not-regular-file'
-}
-
-/**
  * 列一个目录。
  * @param path 绝对路径或工作区相对路径;平台面按 Session 工作区解析。
  */
@@ -281,8 +262,8 @@ export async function remotePage(
 /**
  * 读整个文件(逐页),受 `maxBytes` 预算约束。
  *
- * 失败必须带码返回,不能折叠成 null:调用方要靠码区分「平台面不可用 → 可以
- * 走旧通道」与「平台拒绝(超限/非文本/取消)→ 绝不能拿半份内容当全文」。
+ * 失败必须带码返回,不能折叠成 null:调用方要靠码区分「平台面不可用」与
+ * 「平台拒绝(超限/非文本/取消)」——后者绝不能拿半份内容当全文。
  * @returns 全文文本,或结构化失败。
  */
 export async function remoteWholeText(
@@ -411,4 +392,312 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener('abort', done, { once: true })
   })
+}
+
+// ---------------------------------------------------------------------------
+// `workspaceExplorer` Remote 命名空间:本插件自己的 Host 能力(write / contentSearch)
+// ---------------------------------------------------------------------------
+
+/** 本插件贡献的 Remote 命名空间名(与 Host 侧 `EXPLORER_NAMESPACE` 一致)。 */
+export const EXPLORER_NAMESPACE = 'workspaceExplorer'
+
+/** 本包名:作为 contribution 的 owner 标识与 invocation id 前缀。 */
+const PACKAGE_NAME = '@jiyr0119/dsh-workspace-explorer'
+
+/** Host `write` 的请求形状。 */
+export interface ExplorerWriteRequest {
+  /** 面板当前根目录(绝对路径)。 */
+  root: string
+  /** 相对根目录的路径。 */
+  rel: string
+  /** 完整的新内容。 */
+  content: string
+  /** 打开文件时的大小;与磁盘不一致时 Host 拒绝保存。 */
+  expectedSize?: number
+  /** 当前 Session id:Host 用它把该 Session 的 cwd 加入允许根目录。 */
+  sessionId?: string
+}
+
+/** Host `write` 成功时返回的形状。 */
+export interface ExplorerWriteResult {
+  size: number
+  version: string
+  path: string
+}
+
+/** Host `contentSearch` 的请求形状。 */
+export interface ExplorerSearchRequest {
+  root: string
+  query: string
+  /** 额外跳过的目录名(面板「隐藏噪声目录」)。 */
+  ignore?: readonly string[]
+  /** 当前 Session id。 */
+  sessionId?: string
+}
+
+/** 内容搜索命中(与 Host `SearchHit` 同形)。 */
+export interface SearchHit {
+  rel: string
+  name: string
+  line: number
+  text: string
+  start: number
+  end: number
+}
+
+/** 内容搜索的 wire 结果(Remote value)。 */
+export interface ExplorerContentSearchPayload {
+  hits: SearchHit[]
+  scanned: number
+  truncated: boolean
+}
+
+/** 内容搜索结果(客户端成功值:多一个可判别字段)。 */
+export interface ExplorerContentSearchResult extends ExplorerContentSearchPayload {
+  ok: true
+}
+
+/** `workspaceExplorer` 命名空间的结构子集(客户端 Remote 面)。 */
+export interface ExplorerFace {
+  write(request: ExplorerWriteRequest, signal?: AbortSignal): Promise<RemoteResultLike<ExplorerWriteResult>>
+  contentSearch(request: ExplorerSearchRequest, signal?: AbortSignal): Promise<RemoteResultLike<ExplorerContentSearchPayload>>
+}
+
+/** 客户端挂载面:`ctx.remote` 上我们用到的最小形状。 */
+export interface ExplorerRemoteLike {
+  /** 挂载本包手写的 Host-for-Client contribution。 */
+  $mount(contribution: ExplorerContribution): Promise<() => Promise<void>>
+  readonly workspaceExplorer?: ExplorerFace
+}
+
+/** 一个严格 codec:与生成产物同形(`mode: 'strict'` + `typeSymbol` + `create()` factory)。 */
+export interface StrictCodec<Value = unknown> {
+  readonly mode: 'strict'
+  readonly typeSymbol: string
+  readonly create: () => { parse(value: unknown): Value }
+  readonly description?: string
+}
+
+/** 一个调用参数描述(SRC/生成产物描述符的结构子集)。 */
+export interface ExplorerParameter {
+  readonly name: string
+  readonly wire: string
+  readonly source: 'json'
+  readonly codec: StrictCodec
+  readonly description?: string
+}
+
+/** 一个 direct Remote 方法描述符。 */
+export interface ExplorerDescriptor {
+  readonly id: string
+  readonly service: string
+  readonly namespace: string
+  readonly method: string
+  readonly invocation: { readonly kind: 'direct' }
+  readonly parameters: readonly ExplorerParameter[]
+  readonly cancellation?: { readonly parameter: 'signal' }
+  readonly result: StrictCodec
+  readonly description?: string
+}
+
+/** 挂载到 `ctx.remote.$mount()` 的 contribution。 */
+export interface ExplorerContribution {
+  readonly package: string
+  readonly descriptors: readonly ExplorerDescriptor[]
+}
+
+/** 构造一个只做显式断言的严格 codec(SRC 的 Host 侧不校验业务类型,客户端也不解析,
+ * 因此这里只保证描述符形状合法并留下可读的校验逻辑)。 */
+function strictCodec<Value>(typeSymbol: string, parse: (value: unknown) => Value, description?: string): StrictCodec<Value> {
+  return { mode: 'strict', typeSymbol, create: () => ({ parse }), ...description === undefined ? {} : { description } }
+}
+
+/** 校验字段是对象。 */
+function asRecord(value: unknown, field: string): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`${field} must be an object`)
+  return value as Record<string, unknown>
+}
+
+/** 校验字段是字符串。 */
+function asString(value: unknown, field: string): string {
+  if (typeof value !== 'string') throw new TypeError(`${field} must be a string`)
+  return value
+}
+
+/** 校验可选字段是有限数字。 */
+function optionalFiniteNumber(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError(`${field} must be a finite number`)
+  return value
+}
+
+/** write 请求 codec。 */
+const WRITE_REQUEST_CODEC = strictCodec<ExplorerWriteRequest>(
+  `${PACKAGE_NAME}#workspaceExplorer/write:request`,
+  (value) => {
+    const raw = asRecord(value, 'write.request')
+    return {
+      root: asString(raw.root, 'write.request.root'),
+      rel: asString(raw.rel, 'write.request.rel'),
+      content: asString(raw.content, 'write.request.content'),
+      ...optionalFiniteNumber(raw.expectedSize, 'write.request.expectedSize') === undefined
+        ? {}
+        : { expectedSize: raw.expectedSize as number },
+      ...raw.sessionId === undefined ? {} : { sessionId: asString(raw.sessionId, 'write.request.sessionId') },
+    }
+  },
+  'the file to save: workspace root, relative path, full content and the freshness probe.',
+)
+
+/** write 结果 codec(客户端不解析,仅供 input()/工具投影使用)。 */
+const WRITE_RESULT_CODEC = strictCodec<ExplorerWriteResult>(
+  `${PACKAGE_NAME}#workspaceExplorer/write:result`,
+  (value) => {
+    const raw = asRecord(value, 'write.result')
+    if (typeof raw.size !== 'number' || !Number.isFinite(raw.size)) throw new TypeError('write.result.size must be a finite number')
+    return {
+      size: raw.size,
+      version: asString(raw.version, 'write.result.version'),
+      path: asString(raw.path, 'write.result.path'),
+    }
+  },
+  'size, freshness token and absolute path after the atomic replace.',
+)
+
+/** contentSearch 请求 codec。 */
+const SEARCH_REQUEST_CODEC = strictCodec<ExplorerSearchRequest>(
+  `${PACKAGE_NAME}#workspaceExplorer/contentSearch:request`,
+  (value) => {
+    const raw = asRecord(value, 'contentSearch.request')
+    const ignore = raw.ignore
+    if (ignore !== undefined && (!Array.isArray(ignore) || ignore.some((entry) => typeof entry !== 'string'))) {
+      throw new TypeError('contentSearch.request.ignore must be a string array')
+    }
+    return {
+      root: asString(raw.root, 'contentSearch.request.root'),
+      query: asString(raw.query, 'contentSearch.request.query'),
+      ...ignore === undefined ? {} : { ignore: ignore as string[] },
+      ...raw.sessionId === undefined ? {} : { sessionId: asString(raw.sessionId, 'contentSearch.request.sessionId') },
+    }
+  },
+  'workspace root, literal query and optional noise directories to skip.',
+)
+
+/** contentSearch 结果 codec。 */
+const SEARCH_RESULT_CODEC = strictCodec<ExplorerContentSearchPayload>(
+  `${PACKAGE_NAME}#workspaceExplorer/contentSearch:result`,
+  (value) => {
+    const raw = asRecord(value, 'contentSearch.result')
+    const hits = Array.isArray(raw.hits) ? raw.hits.map((hit) => {
+      const entry = asRecord(hit, 'contentSearch.result.hits[]')
+      return {
+        rel: asString(entry.rel, 'hit.rel'),
+        name: asString(entry.name, 'hit.name'),
+        line: Number(entry.line),
+        text: asString(entry.text, 'hit.text'),
+        start: Number(entry.start),
+        end: Number(entry.end),
+      }
+    }) : []
+    return { hits, scanned: Number(raw.scanned ?? 0), truncated: raw.truncated === true }
+  },
+)
+
+/**
+ * 本包手动维护的 Host-for-Client contribution。
+ *
+ * 为什么手写而不是生成:官方 `@deepseek-ai/dsh-typert-generator` 只支持 DSH
+ * 单仓布局(`tsconfig.host.json` + `packages/`),本仓是独立包,无法运行它。
+ * `$mount` 只要求描述符形状(每个输入 codec 必须是 `mode: 'strict'` 且带
+ * `create()`),因此这里按生成产物的同一形状手写两个 direct 方法;Host 侧
+ * 走网关的 SRC 反射回退,由业务方法自己校验参数(见 `host/remote.ts`)。
+ */
+export const EXPLORER_CONTRIBUTION: ExplorerContribution = {
+  package: PACKAGE_NAME,
+  descriptors: [
+    {
+      id: `${PACKAGE_NAME}#${EXPLORER_NAMESPACE}/write`,
+      service: EXPLORER_NAMESPACE,
+      namespace: EXPLORER_NAMESPACE,
+      method: 'write',
+      invocation: { kind: 'direct' },
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: WRITE_REQUEST_CODEC }],
+      cancellation: { parameter: 'signal' },
+      result: WRITE_RESULT_CODEC,
+      description: 'Save one workspace text file atomically, refusing paths outside the workspace and symlink targets.',
+    },
+    {
+      id: `${PACKAGE_NAME}#${EXPLORER_NAMESPACE}/contentSearch`,
+      service: EXPLORER_NAMESPACE,
+      namespace: EXPLORER_NAMESPACE,
+      method: 'contentSearch',
+      invocation: { kind: 'direct' },
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: SEARCH_REQUEST_CODEC }],
+      cancellation: { parameter: 'signal' },
+      result: SEARCH_RESULT_CODEC,
+      description: 'Search workspace text content with packaged ripgrep: bounded, cancellable, snippet windows.',
+    },
+  ],
+}
+
+let explorerFace: ExplorerFace | null = null
+
+/** 注册/注销本插件的 `workspaceExplorer` 命名空间面(null = Remote 不可用)。 */
+export function setExplorerFace(value: ExplorerFace | null): void {
+  explorerFace = value
+}
+
+/** 当前 `workspaceExplorer` 命名空间面;null 表示本组合里拿不到(旧版 DSH / 挂载失败)。 */
+export function explorerHostFace(): ExplorerFace | null {
+  return explorerFace
+}
+
+/** 把 Remote 失败折叠为统一失败值。 */
+function explorerFailure(error: RemoteFailureLike | undefined, fallback: string): PlatformFailure {
+  return failureOf(error, fallback)
+}
+
+/**
+ * 保存一个文件(经 `workspaceExplorer.write`)。
+ * @returns 成功时给出新的大小与版本;失败带稳定错误码(`file-changed` 等)。
+ */
+export async function remoteWrite(
+  request: ExplorerWriteRequest,
+  signal?: AbortSignal,
+): Promise<{ ok: true; size: number; version: string } | PlatformFailure> {
+  const face = explorerFace
+  if (face === null) return { ok: false, code: 'no-remote', error: 'no-remote' }
+  try {
+    const result = await face.write(request, signal)
+    if (!result.ok) return explorerFailure(result.error, 'write-failed')
+    const value = result.value
+    const size = typeof value?.size === 'number' && Number.isFinite(value.size) ? value.size : null
+    if (size === null) return { ok: false, code: 'bad-response', error: 'bad-response' }
+    return { ok: true, size, version: typeof value.version === 'string' ? value.version : '' }
+  } catch (err) {
+    return { ok: false, code: 'local-error', error: String((err as Error)?.message ?? err) }
+  }
+}
+
+/**
+ * 工作区内容搜索(经 `workspaceExplorer.contentSearch`)。
+ * @returns 与 0.13 相同的结果形状,调用方无需区分通道。
+ */
+export async function remoteContentSearch(
+  request: ExplorerSearchRequest,
+  signal?: AbortSignal,
+): Promise<ExplorerContentSearchResult | PlatformFailure> {
+  const face = explorerFace
+  if (face === null) return { ok: false, code: 'no-remote', error: 'no-remote' }
+  try {
+    const result = await face.contentSearch(request, signal)
+    if (!result.ok) return explorerFailure(result.error, 'search-failed')
+    const value = result.value
+    if (value === null || typeof value !== 'object' || !Array.isArray(value.hits)) {
+      return { ok: false, code: 'bad-response', error: 'bad-response' }
+    }
+    return { ok: true, hits: value.hits, scanned: typeof value.scanned === 'number' ? value.scanned : 0, truncated: value.truncated === true }
+  } catch (err) {
+    return { ok: false, code: 'local-error', error: String((err as Error)?.message ?? err) }
+  }
 }

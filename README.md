@@ -61,7 +61,8 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - ♿ **ARIA tree** — real `tree`/`treeitem` semantics with roving tabindex and full arrow-key navigation (↑↓ / → / ← / Home / End); the in-row preview and hit-line controls are mouse affordances only, with keyboard equivalents on P and the context menu
 - 🚀 **Built for big repos** — 800-row render budget with "show more", plus `content-visibility` so off-screen rows cost nothing
 - 🎯 **Jump to a search hit** — click the `:line` chip of a content hit to open the file at that line in DSH's native right-sidebar preview (`openResource(address, { params: { line } })`)
-- 🛡 **Platform-native file access** — directory listing, paged reads, binary detection and name search go through the official `workspaceFiles` Remote (Session-bound, sandbox-aware); the legacy JSON routes remain only for older DSH builds and are gated by method/Origin/`content-type` plus a workspace-root allowlist
+- 🛡 **Platform-native file access** — directory listing, paged reads, binary detection and name search go through the official `workspaceFiles` Remote (Session-bound, sandbox-aware)
+- 🔌 **Host is a first-class Remote** — saving and content search are methods of this plugin's own `workspaceExplorer` Remote namespace instead of hand-rolled `/dsh-we/api/*` HTTP routes; the platform Gateway owns peer identity, authorization, argument plumbing and cancellation, and the plugin no longer needs the HTTP carrier at all
 - 🌐 **i18n** — zh/en dictionaries registered through DSH's locale service; the panel follows the DSH UI language
 
 ## Quick Start
@@ -69,7 +70,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 ### Installation & usage
 
 **Way 1 · Native install via `dsh plugin add` / storefront (recommended)**
-One command installs the full plugin — no build step, no config changes. The npm package ships a native host half (`lib/index.js`: webServer JSON routes plus a workspace-root allowlist) **and** a browser bundle (`lib/client.js`, declared by `dsh.client` + `dsh.bundle.patch` in `package.json`).
+One command installs the full plugin — no build step, no config changes. The npm package ships a native host half (`lib/index.js`: the `workspaceExplorer` Typert Remote service) **and** a browser bundle (`lib/client.js`, declared by `dsh.client` + `dsh.bundle.patch` in `package.json`).
 
 ```bash
 dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
@@ -120,10 +121,11 @@ dsh-workspace-explorer/
 │       └── pages.yml     # Deploy demo/ to GitHub Pages (manual; preview hidden)
 ├── docs/
 │   ├── install.md        # Install guide
-│   ├── native-package.md # Native DSH package roadmap (upstream PR sketch)
+│   ├── native-package.md # 0.14 spike evidence + Remote architecture
 │   └── publish.md        # Publishing workflow (GitHub + npm)
 ├── src/
-│   ├── index.ts          # Native host half: webServer JSON routes (/dsh-we/api/*)
+│   ├── index.ts          # Native host half: Config + workspaceExplorer Remote service
+│   ├── host/             # Remote methods (write / contentSearch) + ripgrep search
 │   └── client/
 │       └── index.tsx     # Native client half: popup + tree + icons + drag & drop
 ├── dynamic/
@@ -146,7 +148,7 @@ dsh-workspace-explorer/
 
 ## Version
 
-Current version **v0.12.0** — aligned with DSH 0.2.2-rc.5 and migrated onto the platform: the panel is a native right-sidebar tab, file access and name search go through `ctx.remote.workspaceFiles`, live refresh uses `workspaceFiles.changes`, row actions are contributed to DSH's shared `file` / `directory` context menus, and panel settings live in the DSH settings domain (saved to the current Profile, editable from DSH 设置 → 工作区文件).
+Current version **v0.13.0**; the host half has since moved to DSH 0.14's **zero-HTTP-route** shape (unreleased): the panel is a native right-sidebar tab, listing/reads/name search go through `ctx.remote.workspaceFiles`, live refresh uses `workspaceFiles.changes`, saving and content search are the plugin's own `ctx.remote.workspaceExplorer` Remote methods, row actions are contributed to DSH's shared `file` / `directory` context menus, and panel settings live in the DSH settings domain (saved to the current Profile, editable from DSH 设置 → 工作区文件).
 See [CHANGELOG.md](./CHANGELOG.md) for release notes.
 
 ## Roadmap
@@ -171,12 +173,12 @@ Focused on the two lines that actually matter to the product: the **read path** 
 - [x] **Split view preview panel**: left-side 340px panel slides in, file tree stays visible on the right
 - [x] **Clickable preview icon**: 👁 button before each file name opens the preview panel
 - [x] **In-panel file editing**: textarea mode with save/discard/cancel; change detection (warns when file modified externally)
-- [x] **Host write route**: `/dsh-we/api/write` with atomic save and size-based change detection
+- [x] **Host write** (0.14: `workspaceExplorer.write` Remote method) with atomic save and size/version-based change detection
 
 **Delivered ✅ — v0.12.0 (native tab + platform menus)**
 
 - [x] **Persisted panel settings** — Host `Config` (`.volatile()` schema) + client `configForms` binding; all five settings are written to the profile (`cordis.patch.yml`) and survive restarts
-- [x] **Host-side content search** — `/dsh-we/api/search`; the panel filter matches file contents too (file name hits + `file :line` content hits with highlighted snippets)
+- [x] **Host-side content search** (0.14: `workspaceExplorer.contentSearch` Remote method over packaged ripgrep); the panel filter matches file contents too (file name hits + `file :line` content hits with highlighted snippets)
 - [x] **Copy path / reveal** — provided by DSH's shared `file` / `directory` context menus (`ui-open-in-app`); this plugin contributes insert-reference / insert-content / open-at-line on top
 - [x] **Open file → sidebar preview** — row context menu opens the native file preview in the right sidebar (`dsh-resource://file/session/<sessionId>/<path>` → `sidebarRight.openResource`)
 - [x] **Crash isolation (plugin self-protection)** — client `apply` fully wrapped in try/catch + render error boundaries on all mount points; a plugin-internal exception can no longer fail DSH's web boot
@@ -189,7 +191,7 @@ Focused on the two lines that actually matter to the product: the **read path** 
 
 **Upstream-dependent chores**
 
-- Native DSH package (`@Remote` namespace; needs upstream support) — see [`docs/native-package.md`](./docs/native-package.md)
+- Strict generated Typert descriptors for the Remote namespace (the upstream generator only supports the DSH monorepo layout) — see [`docs/native-package.md`](./docs/native-package.md)
 - dsh-genie hardened install; CI (lint + e2e + automated release)
 
 ## License

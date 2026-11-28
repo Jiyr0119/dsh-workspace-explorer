@@ -8,12 +8,14 @@
  *
  * 本模块把它包成面板需要的最小面:
  * - 只做结构适配,不 import 任何运行时模块(类型全部 `import type`,构建期擦除);
- * - 所有调用都不抛错:失败以 `{ ok: false, error }` 返回,调用方自行回退;
+ * - 所有调用都不抛错:失败以 `{ ok: false, error }` 返回,调用方按失败展示;
  * - 纯映射函数(`childRel` / `toPlatformEntries` / `pageOf` / `joinPages`)
  *   单独导出,便于单元测试。
  *
- * 面板仍保留旧的 `/dsh-we/api/*` 路由通道,仅在平台面**不可用**
- * (旧版 DSH / 组合未挂载 workspace-files)时使用。
+ * 0.14 起写入(``write``)与内容搜索(``contentSearch``)也走 Remote:它们是
+ * 本插件自己贡献的 ``workspaceExplorer`` 命名空间,由本模块挂载并调用。
+ * 平台面**不可用**(旧版 DSH / 组合未挂载对应服务)时不再有任何自建 HTTP
+ * 回退通道,调用方按失败展示。
  *
  * @module @deepseek-ai/dsh-workspace-explorer/client/platform
  */
@@ -70,7 +72,7 @@ export interface PlatformFailure {
 }
 /** 「不是可解码 UTF-8 文本」的失败码:面板据此按二进制处理。 */
 export declare const NOT_TEXT_CODE = "workspace-file/not-text";
-/** 注册/注销平台面(`ctx.remote.workspaceFiles`);null 表示回退旧路由。 */
+/** 注册/注销平台面(`ctx.remote.workspaceFiles`);null 表示平台面不可用。 */
 export declare function setWorkspaceFilesFace(value: WorkspaceFilesFace | null): void;
 /** 当前平台面;null 表示宿主没有官方工作区文件服务。 */
 export declare function workspaceFilesFace(): WorkspaceFilesFace | null;
@@ -80,7 +82,7 @@ export declare function normalizeRoot(root: string): string;
 export declare function childRel(dirRel: string, name: string): string;
 /** 判断绝对路径是否位于根目录内(含根自身);用于决定能否交给平台面。 */
 export declare function isInsideRoot(root: string, absPath: string): boolean;
-/** 面板的目录排序:目录在前,再按名字的自然顺序(与 Host 旧通道一致)。 */
+/** 面板的目录排序:目录在前,再按名字的自然顺序。 */
 export declare function compareEntries(a: Pick<PlatformEntry, 'name' | 'type'>, b: Pick<PlatformEntry, 'name' | 'type'>): number;
 /**
  * 把平台目录列举映射为面板条目。
@@ -104,18 +106,6 @@ export declare function joinPages(pages: readonly WorkspaceFileText[], maxBytes:
 /** 失败是否表示「内容不是可解码文本」,面板据此按二进制展示。 */
 export declare function isNotTextCode(code: string): boolean;
 /**
- * 失败是否应回退到旧 `/dsh-we/api/*` 通道。
- *
- * 只回退两类:
- * - 装配性失败(平台面不存在、不认识这个 Session、根目录不在会话工作区);
- * - 平台能力更窄的**非策略性**拒绝:例如 `read` 拒绝末端符号链接,而旧通道
- *   跟随链接(落地前有 `realpath` 包含性复核,不会读到工作区之外)。
- *
- * 权限、越界、非文本、体积等**策略性**拒绝一律不回退——否则等于绕过平台约束,
- * 而且整读路径会拿半份内容当全文。
- */
-export declare function shouldFallbackToLegacy(code: string): boolean;
-/**
  * 列一个目录。
  * @param path 绝对路径或工作区相对路径;平台面按 Session 工作区解析。
  */
@@ -129,8 +119,8 @@ export declare function remotePage(sessionId: string, absPath: string, offset: n
 /**
  * 读整个文件(逐页),受 `maxBytes` 预算约束。
  *
- * 失败必须带码返回,不能折叠成 null:调用方要靠码区分「平台面不可用 → 可以
- * 走旧通道」与「平台拒绝(超限/非文本/取消)→ 绝不能拿半份内容当全文」。
+ * 失败必须带码返回,不能折叠成 null:调用方要靠码区分「平台面不可用」与
+ * 「平台拒绝(超限/非文本/取消)」——后者绝不能拿半份内容当全文。
  * @returns 全文文本,或结构化失败。
  */
 export declare function remoteWholeText(sessionId: string, absPath: string, maxBytes: number, signal?: AbortSignal): Promise<{
@@ -159,3 +149,129 @@ export declare function remoteSearchNames(sessionId: string, query: string, opti
  * @returns `ready` 到达后每次失效产出一个 `change`。
  */
 export declare function remoteWatch(sessionId: string, absPath: string, signal: AbortSignal): AsyncGenerator<'ready' | 'change', void, void>;
+/** 本插件贡献的 Remote 命名空间名(与 Host 侧 `EXPLORER_NAMESPACE` 一致)。 */
+export declare const EXPLORER_NAMESPACE = "workspaceExplorer";
+/** Host `write` 的请求形状。 */
+export interface ExplorerWriteRequest {
+    /** 面板当前根目录(绝对路径)。 */
+    root: string;
+    /** 相对根目录的路径。 */
+    rel: string;
+    /** 完整的新内容。 */
+    content: string;
+    /** 打开文件时的大小;与磁盘不一致时 Host 拒绝保存。 */
+    expectedSize?: number;
+    /** 当前 Session id:Host 用它把该 Session 的 cwd 加入允许根目录。 */
+    sessionId?: string;
+}
+/** Host `write` 成功时返回的形状。 */
+export interface ExplorerWriteResult {
+    size: number;
+    version: string;
+    path: string;
+}
+/** Host `contentSearch` 的请求形状。 */
+export interface ExplorerSearchRequest {
+    root: string;
+    query: string;
+    /** 额外跳过的目录名(面板「隐藏噪声目录」)。 */
+    ignore?: readonly string[];
+    /** 当前 Session id。 */
+    sessionId?: string;
+}
+/** 内容搜索命中(与 Host `SearchHit` 同形)。 */
+export interface SearchHit {
+    rel: string;
+    name: string;
+    line: number;
+    text: string;
+    start: number;
+    end: number;
+}
+/** 内容搜索的 wire 结果(Remote value)。 */
+export interface ExplorerContentSearchPayload {
+    hits: SearchHit[];
+    scanned: number;
+    truncated: boolean;
+}
+/** 内容搜索结果(客户端成功值:多一个可判别字段)。 */
+export interface ExplorerContentSearchResult extends ExplorerContentSearchPayload {
+    ok: true;
+}
+/** `workspaceExplorer` 命名空间的结构子集(客户端 Remote 面)。 */
+export interface ExplorerFace {
+    write(request: ExplorerWriteRequest, signal?: AbortSignal): Promise<RemoteResultLike<ExplorerWriteResult>>;
+    contentSearch(request: ExplorerSearchRequest, signal?: AbortSignal): Promise<RemoteResultLike<ExplorerContentSearchPayload>>;
+}
+/** 客户端挂载面:`ctx.remote` 上我们用到的最小形状。 */
+export interface ExplorerRemoteLike {
+    /** 挂载本包手写的 Host-for-Client contribution。 */
+    $mount(contribution: ExplorerContribution): Promise<() => Promise<void>>;
+    readonly workspaceExplorer?: ExplorerFace;
+}
+/** 一个严格 codec:与生成产物同形(`mode: 'strict'` + `typeSymbol` + `create()` factory)。 */
+export interface StrictCodec<Value = unknown> {
+    readonly mode: 'strict';
+    readonly typeSymbol: string;
+    readonly create: () => {
+        parse(value: unknown): Value;
+    };
+    readonly description?: string;
+}
+/** 一个调用参数描述(SRC/生成产物描述符的结构子集)。 */
+export interface ExplorerParameter {
+    readonly name: string;
+    readonly wire: string;
+    readonly source: 'json';
+    readonly codec: StrictCodec;
+    readonly description?: string;
+}
+/** 一个 direct Remote 方法描述符。 */
+export interface ExplorerDescriptor {
+    readonly id: string;
+    readonly service: string;
+    readonly namespace: string;
+    readonly method: string;
+    readonly invocation: {
+        readonly kind: 'direct';
+    };
+    readonly parameters: readonly ExplorerParameter[];
+    readonly cancellation?: {
+        readonly parameter: 'signal';
+    };
+    readonly result: StrictCodec;
+    readonly description?: string;
+}
+/** 挂载到 `ctx.remote.$mount()` 的 contribution。 */
+export interface ExplorerContribution {
+    readonly package: string;
+    readonly descriptors: readonly ExplorerDescriptor[];
+}
+/**
+ * 本包手动维护的 Host-for-Client contribution。
+ *
+ * 为什么手写而不是生成:官方 `@deepseek-ai/dsh-typert-generator` 只支持 DSH
+ * 单仓布局(`tsconfig.host.json` + `packages/`),本仓是独立包,无法运行它。
+ * `$mount` 只要求描述符形状(每个输入 codec 必须是 `mode: 'strict'` 且带
+ * `create()`),因此这里按生成产物的同一形状手写两个 direct 方法;Host 侧
+ * 走网关的 SRC 反射回退,由业务方法自己校验参数(见 `host/remote.ts`)。
+ */
+export declare const EXPLORER_CONTRIBUTION: ExplorerContribution;
+/** 注册/注销本插件的 `workspaceExplorer` 命名空间面(null = Remote 不可用)。 */
+export declare function setExplorerFace(value: ExplorerFace | null): void;
+/** 当前 `workspaceExplorer` 命名空间面;null 表示本组合里拿不到(旧版 DSH / 挂载失败)。 */
+export declare function explorerHostFace(): ExplorerFace | null;
+/**
+ * 保存一个文件(经 `workspaceExplorer.write`)。
+ * @returns 成功时给出新的大小与版本;失败带稳定错误码(`file-changed` 等)。
+ */
+export declare function remoteWrite(request: ExplorerWriteRequest, signal?: AbortSignal): Promise<{
+    ok: true;
+    size: number;
+    version: string;
+} | PlatformFailure>;
+/**
+ * 工作区内容搜索(经 `workspaceExplorer.contentSearch`)。
+ * @returns 与 0.13 相同的结果形状,调用方无需区分通道。
+ */
+export declare function remoteContentSearch(request: ExplorerSearchRequest, signal?: AbortSignal): Promise<ExplorerContentSearchResult | PlatformFailure>;

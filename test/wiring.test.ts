@@ -24,11 +24,12 @@ interface Recording {
   contributions: Array<{ id: string; target: string; order: number; resolve: (t: unknown, s: AbortSignal) => unknown }>
   slots: Array<{ name: string; key?: string; id?: string }>
   injected: string[][]
+  mounted: unknown[]
 }
 
 /** 假客户端 Context:服务全部就绪,记录每次注册。 */
 function fakeContext(overrides: Record<string, unknown> = {}): { ctx: never; recorded: Recording } {
-  const recorded: Recording = { definitions: [], shortcuts: [], contributions: [], slots: [], injected: [] }
+  const recorded: Recording = { definitions: [], shortcuts: [], contributions: [], slots: [], injected: [], mounted: [] }
   const slots = {
     inject(name: string, fn: () => unknown): () => void {
       fn()
@@ -62,7 +63,13 @@ function fakeContext(overrides: Record<string, unknown> = {}): { ctx: never; rec
       },
       notify: () => {},
     },
-    remote: { workspaceFiles: {} },
+    remote: {
+      workspaceFiles: {},
+      $mount(contribution: unknown): Promise<() => Promise<void>> {
+        recorded.mounted.push(contribution)
+        return Promise.resolve(async () => {})
+      },
+    },
     sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} }, scope: () => undefined },
     uiSession: { adapter: { current: { getSnapshot: () => ({ key: undefined }), subscribe: () => () => {} } } },
     conversation: { input: { for: () => ({}) } },
@@ -183,6 +190,18 @@ describe('client wiring (P2)', () => {
     expect(ids).toContain('copy-path')
     // 目录不能"插入内容"
     expect(ids).not.toContain('insert-content')
+  })
+
+  it('mounts our own workspaceExplorer Remote contribution and injects its namespace', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    expect(recorded.injected).toContainEqual(['remote'])
+    expect(recorded.injected).toContainEqual(['remote', 'remote.workspaceExplorer'])
+    expect(recorded.mounted).toHaveLength(1)
+    const contribution = recorded.mounted[0] as { package: string; descriptors: Array<{ namespace: string; method: string }> }
+    expect(contribution.package).toBe('@jiyr0119/dsh-workspace-explorer')
+    expect(contribution.descriptors.map((descriptor) => `${descriptor.namespace}/${descriptor.method}`))
+      .toEqual(['workspaceExplorer/write', 'workspaceExplorer/contentSearch'])
   })
 
   it('keeps the other mount points registered', () => {

@@ -18,10 +18,10 @@ built-ins → remove duplication.
 |---|---|
 | 兼容性 | `engines.dsh: ">=0.2.2-rc.1 <0.3.0-0"`,devDeps 与运行时同为 `0.2.2-rc.5` |
 | 面板形态 | 原生右侧栏 tab(`sidebarRightTabs` + keyed `sidebar.right.pane.tab`),浮层仅作旧组合兜底 |
-| 数据通道 | 读/按名搜索优先 `ctx.remote.workspaceFiles`;`/dsh-we/api/*` 仅剩内容搜索与写入,且已加请求门禁 |
+| 数据通道 | 读/按名搜索走 `ctx.remote.workspaceFiles`;写入/内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote(0.14 已落地,未发版);**零自建 HTTP 路由** |
 | 行交互 | 平台 `ctx.contextMenus`(`file` / `directory` 目标)+ keyed `contextMenu.icon` |
 | 实时性 | 展开目录与预览订阅 `workspaceFiles.changes`(≤24 条,增量维护,退避重连) |
-| 质量 | 129 个单元用例;`typecheck`/`build` 全绿;构建可复现;**尚无真机/端到端验证** |
+| 质量 | 178 个单元用例 / 9 个文件;`typecheck`/`build` 全绿;构建可复现;**尚无真机/端到端验证** |
 
 平台侧事实(本机 0.2.2-rc.5 核对):
 
@@ -63,14 +63,16 @@ built-ins → remove duplication.
 
 > 主题:现在 `write` 与 `content search` 仍走自建 HTTP 路由,只能靠 Origin/CSRF 门禁兜底。
 > 把它们做成 **Typert Remote 方法**,由平台网关负责 Peer、授权、参数校验与取消。
+> 进度:第 1–4 项已落地(未发版);第 5 项(远程 Host 真机)待验证。Spike 结论见
+> [`docs/native-package.md`](./docs/native-package.md)。
 
 | # | 工作项 | 依据 | 验收 | 规模 |
 |---|---|---|---|---|
-| 1 | **Spike**:第三方包产出 `./typert` 产物并注册 `ctx.typert.local` | `dsh-base` 默认挂 `typert-registry`/`typert-loader`/`typert-gateway`;无生成产物时网关有 SRC 回退 | 我们的方法在 `/api/remote.mux` 上可调,参数校验生效 | M |
-| 2 | `workspaceExplorer.write(path, content, expectedVersion)` | 平台无写入 API(明确"不提供修改操作") | 保存走 Remote;取消信号能中断;权限拒绝有稳定错误码 | M |
-| 3 | `workspaceExplorer.contentSearch(query, opts)` 改 `dsh-util-ripgrep` | `@deepseek-ai/dsh-util-ripgrep` 提供有界流式 ripgrep;当前是 `node:fs` 逐行扫描 | 尊重 `.gitignore`、流式返回、可取消;命中行高亮不变 | M |
-| 4 | **删除全部 `/dsh-we/api/*` 与请求门禁/白名单** | 删除后不再有绕过 Peer 的入口 | 路由表为空;`guardRequest`/`staysInsideRoot` 等随之下线;`test/routes.test.ts` 改为 Remote 契约测试 | M |
-| 5 | **跨 Host 可用性**:验证在 Remote(远程 workspace)场景下仍可用 | Remote session 是平台一等场景 | 远程 Host 上列举/读/写/搜索全部正常 | S |
+| 1 ✅ | **Spike**:第三方包的 Typert 产线是否可用 | 生成器已发布但只支持 DSH 单仓布局(`tsconfig.host.json` + `packages/`);网关有文档化的 SRC 反射回退;客户端命名空间在 `dsh-api-remotes` 里静态挂载、第三方需自己 `$mount` | Host 走 SRC(方法内显式校验),Client 手写 strict-descriptor contribution + `ctx.remote.$mount`;结论与证据见 `docs/native-package.md` | M |
+| 2 ✅ | `workspaceExplorer.write(request)` | 平台无写入 API(明确"不提供修改操作") | 保存走 Remote;原子替换、越界/符号链接/8MB/冲突全部保留稳定错误码 | M |
+| 3 ✅ | `workspaceExplorer.contentSearch(request)` 改 `dsh-util-ripgrep` | `@deepseek-ai/dsh-util-ripgrep` 提供打包 ripgrep;原先是 `node:fs` 逐行扫描 | 有界、可取消(终止 rg)、噪声目录跳过、隐藏文件可搜;结果形状不变 | M |
+| 4 ✅ | **删除全部 `/dsh-we/api/*` 与请求门禁/白名单** | 删除后不再有绕过 Peer 的入口 | 路由表为空;`createRoutes`/`guardRequest`/`staysInsideRoot` 等随之下线;`test/routes.test.ts` 改为 `test/remote.test.ts` 契约/安全测试 | M |
+| 5 | **跨 Host 可用性**:验证在 Remote(远程 workspace)场景下仍可用 | Remote session 是平台一等场景 | 远程 Host 上列举/读/写/搜索全部正常(需要一台远程 Host 真机) | S |
 
 **收益**:攻击面归零、权限与审计统一、天然支持远程 Host;行数减少(约 −300 行自建守卫生成器)。
 

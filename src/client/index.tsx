@@ -3,20 +3,22 @@
  *
  * 交互对标 dsh-better-sidebar:面板顶部 Tab 栏(文件 / 设置)切换页面;
  * 设置页逐项开关/下拉实时生效;并注册 DSH 设置壳的 settings.section 页。
- * 通过 /dsh-we/api/* JSON 路由调用 Host(list / peek / search / native / config)。
+ * 数据通道全部走平台 Remote:读/列表/按名搜索/变化流用官方 `ctx.remote.workspaceFiles`,
+ * 写入与内容搜索用本插件自己的 `ctx.remote.workspaceExplorer`(0.14 起不再有自建 HTTP 路由)。
  * 浏览器 bundle(src/client/index.tsx → lib/client.js,__ModuleLoader__ 格式)。
  */
 import { Component, useCallback, useEffect, useRef, useState } from 'react'
 import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import styles from './panel.module.css'
-import { basename, extOf, fmtSize, formatTreeBlock } from './format'
+import { basename, extOf, fmtSize } from './format'
 import {
-  isInsideRoot, isNotTextCode, normalizeRoot, remoteList, remotePage, remoteSearchNames, remoteWatch, remoteWholeText,
-  setWorkspaceFilesFace, shouldFallbackToLegacy, workspaceFilesFace,
+  EXPLORER_CONTRIBUTION, explorerHostFace, isInsideRoot, isNotTextCode, normalizeRoot, remoteContentSearch, remoteList,
+  remotePage, remoteSearchNames, remoteWatch, remoteWholeText, remoteWrite, setExplorerFace, setWorkspaceFilesFace,
+  workspaceFilesFace,
 } from './platform'
 import { loadPanelState, savePanelState } from './panel-state'
 import type { PanelStateSnapshot } from './panel-state'
-import type { PlatformFailure, WorkspaceFilesFace } from './platform'
+import type { ExplorerRemoteLike, PlatformFailure, SearchHit, WorkspaceFilesFace } from './platform'
 
 const MARKER = 'application/x-dsh-ws-file'
 /** 实时刷新最多同时监听的目录数(超出部分仍可手动刷新,避免一次开几十条流)。 */
@@ -32,16 +34,6 @@ const TAB_ID = '@jiyr0119/dsh-workspace-explorer'
 /** tab 类型:页面类型(不认领资源地址),由 `ctx.sidebarRight.openTab(kind)` 打开。 */
 const TAB_KIND = 'workspace-explorer'
 const C = (k: string): string => styles[k] ?? k
-
-// ---------- 与 Host 的 JSON RPC(fetch 版 host.call) ----------
-async function api<T = unknown>(method: string, payload: Record<string, unknown>): Promise<T> {
-  const res = await fetch(`/dsh-we/api/${method}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-  return res.json() as Promise<T>
-}
 
 // ---------- 国际化(跟随 DSH 界面语言) ----------
 // 词典集中在 ./locales:zh 为基准,其余 7 个语言保持同一 key 集合(测试会校验)。
@@ -184,16 +176,18 @@ interface WsEntry {
   rel: string
   size: number | null
 }
-interface ListResult { ok: boolean; error?: string; path?: string; rel?: string; entries?: WsEntry[]; truncated?: boolean }
-interface PeekResult {
-  ok: boolean; error?: string; binary?: boolean; size?: number
-  lineCount?: number | null; startLine?: number; content?: string; hasMore?: boolean
+/** 按名搜索的一条结果(平台按名搜索 / @ 触发源共用)。 */
+interface NamedFile { rel: string; name: string; type: 'directory' | 'file'; path: string }
+/** 预览一页的渲染数据(平台面;0.14 起没有旧路由通道的等价物)。 */
+interface PreviewData {
+  ok: true
+  binary: boolean
+  size?: number
+  lineCount: number | null
+  startLine: number
+  content: string
+  hasMore: boolean
 }
-interface TreeResult { ok: boolean; error?: string; name?: string; entries?: WsEntry[]; entryCount?: number; truncated?: boolean }
-interface ConfigResult { ok: boolean; ignore?: string[]; max?: number; peekMaxLines?: number }
-/** 宿主内容搜索命中(/dsh-we/api/search)。 */
-interface SearchHit { rel: string; name: string; line: number; text: string; start: number; end: number }
-interface SearchResult { ok: boolean; error?: string; hits?: SearchHit[]; scanned?: number; truncated?: boolean }
 
 // ---------- 面板配置(默认内存级;DSH 0.1.7+ 存在 settings 域时持久化到 Profile) ----------
 // 持久化机制:Host 入口导出 Config(字段 .volatile()),DSH settings 域把它投影为可热编辑表单;
@@ -231,9 +225,6 @@ let cfg: WsCfg = { ...CFG_DEFAULTS }
 const cfgListeners = new Set<(c: WsCfg) => void>()
 const getCfg = (): WsCfg => cfg
 const notifyCfg = (): void => { cfgListeners.forEach((fn) => fn(cfg)) }
-const syncHostCfg = (): void => {
-  void api<ConfigResult>('config', { ignore: cfg.hideNoise ? NOISE.slice() : [], peekMaxLines: cfg.peekLines }).catch(() => {})
-}
 /** 当前绑定的 settings 表单(configForms 就绪后由 apply() 接入;null = 纯内存模式)。 */
 let settingsForm: SettingsFormLike | null = null
 /** 表单未就绪期间累积的写入,就绪后 flush(避免丢失启动早期的用户改动)。 */
@@ -261,7 +252,6 @@ function adoptCfg(raw: unknown): void {
   if (Object.keys(changed).length === 0) return
   cfg = { ...cfg, ...changed }
   notifyCfg()
-  syncHostCfg()
 }
 /** 把补丁记入待写队列并尝试 flush(表单未就绪时仅入队)。 */
 function persistCfg(patch: Partial<WsCfg>): void {
@@ -292,22 +282,9 @@ function flushPendingCfg(): boolean {
   }
   return true
 }
-const setCfg = (patch: Partial<WsCfg>): void => { cfg = { ...cfg, ...patch }; notifyCfg(); syncHostCfg(); persistCfg(patch) }
-const resetCfg = (): void => { cfg = { ...CFG_DEFAULTS }; notifyCfg(); syncHostCfg(); persistCfg({ ...CFG_DEFAULTS }) }
+const setCfg = (patch: Partial<WsCfg>): void => { cfg = { ...cfg, ...patch }; notifyCfg(); persistCfg(patch) }
+const resetCfg = (): void => { cfg = { ...CFG_DEFAULTS }; notifyCfg(); persistCfg({ ...CFG_DEFAULTS }) }
 const subscribeCfg = (fn: (c: WsCfg) => void): (() => void) => { cfgListeners.add(fn); return () => { cfgListeners.delete(fn) } }
-syncHostCfg()
-
-// ---------- 目录树文本(目录拖拽 / 多选批量插入共用) ----------
-async function fetchTreeText(root: string, rel: string, depth = 3): Promise<string | null> {
-  try {
-    const res = await api<TreeResult>('tree', { root, rel, depth })
-    if (!res.ok || !res.entries) { console.warn('ws-tree.tree failed', res.error); return null }
-    return formatTreeBlock(res.name ?? basename(root), res.entries, res.truncated === true)
-  } catch (err) {
-    console.warn('ws-tree.tree failed', String((err as Error)?.message ?? err))
-    return null
-  }
-}
 
 function FolderSvg({ open }: { open: boolean }) {
   return <svg viewBox="0 0 16 16" width={16} height={16} className={C('dshwe-ico dshwe-folder-svg')} aria-hidden="true">
@@ -390,7 +367,6 @@ const setBridge = (b: WsBridge | null): void => { bridge = b }
 const getBridge = () => bridge
 
 // ---------- @ 触发源:工作区文件搜索 ----------
-interface FlatFile { rel: string; name: string; type: 'directory' | 'file'; path: string }
 
 /** 当前工作区根目录(Panel 打开/切换时同步;也可由 apply() 通过 sessions 服务自动推导) */
 let activeWorkspaceRoot: string | null = null
@@ -399,7 +375,7 @@ const setActiveRoot = (r: string | null): void => {
   if (r !== activeWorkspaceRoot) {
     activeWorkspaceRoot = r
     rootListeners.forEach((fn) => fn(r))
-    if (r !== null) invalidateFileCache() // 根目录变化时清除文件缓存
+    lexiconPaths = [] // 根目录变化时清除 @ 补全缓存
   }
 }
 
@@ -425,7 +401,7 @@ function getEffectiveRoot(): string | null {
  * 平台工作区文件面是否可用于该根目录。
  *
  * 只有「面板根 === 当前会话工作区」时才走官方 Remote:`list`/`search` 以会话
- * 工作区为界,浏览别的工作区必须继续用旧路由通道。返回 null 表示回退。
+ * 工作区为界;返回 null 表示该根目录没有可用的平台面。
  */
 function platformScope(
   root: string | null,
@@ -443,36 +419,27 @@ function platformScope(
   return { sessionId, root }
 }
 
-/** 文件列表缓存:root → files */
-let fileCacheRoot: string | null = null
-let fileCache: FlatFile[] = []
-let fileCachePromise: Promise<FlatFile[]> | null = null
+/**
+ * @ 补全/高亮的路径缓存:由平台按名搜索的结果填充(0.14 起不再爬整棵树)。
+ * 只用于「最近看到过的路径」这一 UX 细节,不参与任何数据读取。
+ */
+let lexiconPaths: string[] = []
+let lexiconRoot: string | null = null
 
-async function fetchAllFiles(root: string): Promise<FlatFile[]> {
-  if (fileCacheRoot === root && fileCache.length > 0) return fileCache
-  if (fileCachePromise) return fileCachePromise
-  fileCachePromise = (async () => {
-    try {
-      // 增加深度和条目数限制，以支持更深层级的目录搜索
-      const res = await api<TreeResult>('tree', { root, rel: '', depth: 10, maxEntries: 5000 })
-      if (!res.ok || !res.entries) return []
-      const files: FlatFile[] = res.entries.map((e) => ({
-        rel: e.rel, name: e.name, type: e.type,
-        path: root.replace(/\/+$/, '') + '/' + e.rel,
-      }))
-      fileCacheRoot = root
-      fileCache = files
-      return files
-    } catch {
-      return []
-    } finally {
-      fileCachePromise = null
-    }
-  })()
-  return fileCachePromise
+/** 记录一批平台搜索命中的路径(去重、限量),供 @ 高亮装饰使用。 */
+function rememberLexiconPaths(root: string, paths: readonly string[]): void {
+  if (lexiconRoot !== root) {
+    lexiconRoot = root
+    lexiconPaths = []
+  }
+  const seen = new Set(lexiconPaths)
+  for (const path of paths) {
+    if (lexiconPaths.length >= 500) break
+    if (seen.has(path)) continue
+    seen.add(path)
+    lexiconPaths.push(path)
+  }
 }
-
-function invalidateFileCache(): void { fileCacheRoot = null; fileCache = [] }
 
 /** 目标路径 → @引用文本:相对/绝对按设置,且只在根 === 会话 cwd 时用相对路径。 */
 function refTextFor(path: string, kind: 'file' | 'directory'): string {
@@ -487,22 +454,13 @@ function refTextFor(path: string, kind: 'file' | 'directory'): string {
 }
 
 /**
- * 右键菜单里的「插入内容」:读整个文件。
- * 平台面优先;只有装配性失败才回退旧通道,且旧通道必须证明是全文(否则抛错让菜单显示失败)。
+ * 右键菜单里的「插入内容」:读整个文件(平台面,预算内必须证明是全文)。
  */
 async function readWholeForMenu(sessionId: string, path: string, maxBytes: number): Promise<string> {
-  if (workspaceFilesFace() !== null) {
-    const result = await remoteWholeText(sessionId, path, maxBytes)
-    if (result.ok) return result.text
-    if (!shouldFallbackToLegacy(result.code)) throw new Error(result.error)
-  }
-  const root = getEffectiveRoot()
-  if (root === null || !isInsideRoot(root, path)) throw new Error('no-workspace')
-  const rel = path.slice(normalizeRoot(root).length + 1)
-  const legacy = await api<PeekResult>('peek', { root, rel, whole: true })
-  if (!legacy.ok || legacy.content == null) throw new Error(legacy.error ?? 'read-failed')
-  if (legacy.hasMore === true) throw new Error('too-large')
-  return legacy.content
+  if (workspaceFilesFace() === null) throw new Error('no-remote')
+  const result = await remoteWholeText(sessionId, path, maxBytes)
+  if (!result.ok) throw new Error(result.error)
+  return result.text
 }
 
 // ---------- 会话头部工具区按钮(与 session log 同排:功能名称 + 图标胶囊) ----------
@@ -654,7 +612,7 @@ function Panel(props: {
     return initial
   })
   const [filter, setFilter] = useState(persisted?.filter ?? '')
-  const [preview, setPreview] = useState<{ entry: WsEntry; loading: boolean; data: PeekResult | null; error: string | null; page: number; mode: 'preview' | 'edit'; editContent: string; dirty: boolean; saving: boolean; saveError: string | null } | null>(null)
+  const [preview, setPreview] = useState<{ entry: WsEntry; loading: boolean; data: PreviewData | null; error: string | null; page: number; mode: 'preview' | 'edit'; editContent: string; dirty: boolean; saving: boolean; saveError: string | null } | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [selAnchor, setSelAnchor] = useState<string | null>(null)
   const [tab, setTab] = useState<'files' | 'settings'>(persisted?.tab ?? 'files')
@@ -721,29 +679,20 @@ function Panel(props: {
 
   const loadDir = useCallback(async (r: string, rel: string, signal?: AbortSignal) => {
     setDirs((d) => ({ ...d, [rel]: { loading: true, error: null, entries: d[rel]?.entries ?? [], truncated: false } }))
-    // 优先走平台工作区文件面(会话工作区 + 平台权限模型);失败时按失败码决定是否回退旧通道。
+    // 平台工作区文件面(会话工作区 + 平台权限模型)是唯一通道;不可用/被拒绝时如实展示错误。
     const scope = platformScope(r, sessionId, effectiveCwd)
-    if (scope !== null) {
-      const remote = await remoteList(scope.sessionId, r, rel, signal, c.hideNoise ? NOISE : [])
-      // 监听/重载被取消(目录被收起或根目录已切换)时不落状态,避免写入过期错误
-      if (signal?.aborted === true) return
-      if (remote.ok) {
-        setDirs((d) => ({ ...d, [rel]: { loading: false, error: null, entries: remote.entries, truncated: remote.truncated } }))
-        return
-      }
-      if (!shouldFallbackToLegacy(remote.code)) {
-        setDirs((d) => ({ ...d, [rel]: { loading: false, error: remote.error, entries: [], truncated: false } }))
-        return
-      }
+    if (scope === null) {
+      setDirs((d) => ({ ...d, [rel]: { loading: false, error: 'no-remote', entries: [], truncated: false } }))
+      return
     }
-    try {
-      const res = await api<ListResult>('list', { path: r, rel })
-      if (signal?.aborted === true) return
-      if (!res.ok) throw new Error(res.error ?? 'unknown')
-      setDirs((d) => ({ ...d, [rel]: { loading: false, error: null, entries: res.entries ?? [], truncated: res.truncated === true } }))
-    } catch (err) {
-      setDirs((d) => ({ ...d, [rel]: { loading: false, error: String((err as Error)?.message ?? err), entries: [], truncated: false } }))
+    const remote = await remoteList(scope.sessionId, r, rel, signal, c.hideNoise ? NOISE : [])
+    // 监听/重载被取消(目录被收起或根目录已切换)时不落状态,避免写入过期错误
+    if (signal?.aborted === true) return
+    if (remote.ok) {
+      setDirs((d) => ({ ...d, [rel]: { loading: false, error: null, entries: remote.entries, truncated: remote.truncated } }))
+      return
     }
+    setDirs((d) => ({ ...d, [rel]: { loading: false, error: remote.error, entries: [], truncated: false } }))
   }, [sessionId, effectiveCwd, c.hideNoise])
 
   // 首次渲染且快照指向同一个根目录时保留已展开项,只把它们的目录读回来
@@ -796,7 +745,7 @@ function Panel(props: {
     if (root === null) return
     void loadDir(root, '')
     Object.keys(expanded).forEach((rel) => { if (rel !== '') void loadDir(root, rel) })
-    invalidateFileCache()
+    lexiconPaths = []
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [c.hideNoise])
 
@@ -893,11 +842,13 @@ function Panel(props: {
       dirty: keepMode && prev?.entry.rel === entry.rel ? prev.dirty : false,
       saving: false, saveError: null,
     }))
-    let res: PeekResult | null = null
+    let res: PreviewData | null = null
     let failure: PlatformFailure | null = null
-    // 优先平台面:按行窗口读,超出部分由 eof 判断;非文本 → 按二进制展示。
+    // 平台面是唯一通道:按行窗口读,超出部分由 eof 判断;非文本 → 按二进制展示。
     const scope = platformScope(root, sessionId, effectiveCwd)
-    if (scope !== null) {
+    if (scope === null) {
+      failure = { ok: false, code: 'no-remote', error: 'no-remote' }
+    } else {
       const remote = await remotePage(scope.sessionId, entry.path, offset, c.peekLines)
       if (remote.ok) {
         res = {
@@ -907,18 +858,9 @@ function Panel(props: {
         }
       } else if (isNotTextCode(remote.code)) {
         res = { ok: true, binary: true, size: undefined, lineCount: null, startLine: offset, content: '', hasMore: false }
-      } else if (!shouldFallbackToLegacy(remote.code)) {
-        // 业务拒绝(权限/超限/非普通文件):如实展示,不回退,避免绕过平台策略
+      } else {
+        // 业务拒绝(权限/超限/非普通文件)如实展示,不绕过平台策略。
         failure = remote
-      }
-    }
-    if (res === null && failure === null) {
-      try {
-        const legacy = await api<PeekResult>('peek', { root: root ?? '', rel: entry.rel, offset, limit: c.peekLines })
-        if (!legacy.ok) throw new Error(legacy.error ?? 'unknown')
-        res = legacy
-      } catch (err) {
-        failure = { ok: false, code: 'local-error', error: String((err as Error)?.message ?? err) }
       }
     }
     if (res !== null) {
@@ -943,30 +885,13 @@ function Panel(props: {
   }, [root, c.peekLines, sessionId, effectiveCwd])
   /**
    * 读整文件文本(「插入内容」与编辑模式共用),受 `maxBytes` 预算约束。
-   * 平台面按页累积;不可用或超预算时回退旧 `peek?whole=1`。
+   * 平台面按页累积;超预算/非文本/取消一律返回 null,绝不拿一页当全文。
    */
   const readWholeText = useCallback(async (entry: WsEntry, maxBytes: number): Promise<string | null> => {
     const scope = platformScope(root, sessionId, effectiveCwd)
-    if (scope !== null) {
-      const remote = await remoteWholeText(scope.sessionId, entry.path, maxBytes)
-      if (remote.ok) return remote.text
-      // 业务拒绝(超限/非文本/取消)绝不再走旧通道:否则会拿一页内容当全文写回
-      if (!shouldFallbackToLegacy(remote.code)) return null
-    }
-    if (root === null) return null
-    try {
-      const legacy = await api<PeekResult>('peek', { root, rel: entry.rel, whole: true })
-      if (!legacy.ok || legacy.content == null) return null
-      // 旧通道的 whole 只在 ≤32KB 时返回全文;否则返回的是一页,不能当全文用
-      if (legacy.hasMore === true) return null
-      if (typeof legacy.lineCount === 'number' && legacy.lineCount > 0) {
-        const lines = legacy.content === '' ? 1 : legacy.content.split('\n').length
-        if (lines !== legacy.lineCount) return null
-      }
-      return legacy.content
-    } catch {
-      return null
-    }
+    if (scope === null) return null
+    const remote = await remoteWholeText(scope.sessionId, entry.path, maxBytes)
+    return remote.ok ? remote.text : null
   }, [root, sessionId, effectiveCwd])
   const openPreview = (entry: WsEntry): void => { void loadPreviewPage(entry, 0) }
   const previewPrev = (): void => { if (preview && preview.page > 0 && !preview.loading) void loadPreviewPage(preview.entry, preview.page - 1) }
@@ -1019,7 +944,7 @@ function Panel(props: {
     if (d.binary || (d.size ?? 0) > 4 * 1024 * 1024) return // 超大文件不编辑
     const needsWhole = (d.lineCount != null && d.lineCount > c.peekLines) || (d.lineCount == null && d.hasMore === true)
     if (needsWhole) {
-      // 内容不完整 → 读全文;平台面或旧通道拒绝时必须提示,否则「点了编辑没反应」
+      // 内容不完整 → 读全文;平台面拒绝时必须提示,否则「点了编辑没反应」
       const whole = await readWholeText(preview.entry, 4 * 1024 * 1024)
       if (whole === null) {
         showFlash(tr('edit.too.large'))
@@ -1036,21 +961,25 @@ function Panel(props: {
     if (!preview || !root || preview.mode !== 'edit') return
     setPreview((prev) => prev ? { ...prev, saving: true, saveError: null } : prev)
     try {
-      const res = await api<{ ok: boolean; error?: string; size?: number }>('write', {
-        root, rel: preview.entry.rel, content: preview.editContent, expectedSize: preview.entry.size,
+      const res = await remoteWrite({
+        root,
+        rel: preview.entry.rel,
+        content: preview.editContent,
+        ...preview.entry.size === null ? {} : { expectedSize: preview.entry.size },
+        ...sessionId === null || sessionId === undefined ? {} : { sessionId },
       })
       if (!res.ok) {
-        if (res.error === 'file-changed') {
-          setPreview((prev) => prev ? { ...prev, saving: false, saveError: tr('edit.save.fail') + '文件已被外部修改' } : prev)
+        if (res.code === 'workspace-explorer/file-changed') {
+          setPreview((prev) => prev ? { ...prev, saving: false, saveError: tr('edit.save.fail') + tr('edit.save.changed') } : prev)
         } else {
-          setPreview((prev) => prev ? { ...prev, saving: false, saveError: tr('edit.save.fail') + (res.error ?? 'unknown') } : prev)
+          setPreview((prev) => prev ? { ...prev, saving: false, saveError: tr('edit.save.fail') + res.error } : prev)
         }
         return
       }
       // 保存成功:更新 entry.size,切回预览模式
       setPreview((prev) => prev ? {
         ...prev, saving: false, saveError: null, dirty: false, mode: 'preview',
-        entry: { ...prev.entry, size: res.size ?? prev.entry.size },
+        entry: { ...prev.entry, size: res.size },
       } : prev)
       // 刷新文件树(反映可能的大小变化)
       if (root) void loadDir(root, '')
@@ -1091,68 +1020,49 @@ function Panel(props: {
   }
 
   const q = filter.trim().toLowerCase()
-  // 搜索时使用 fetchAllFiles 获取所有文件（包括未展开的目录）
-  const [searchFiles, setSearchFiles] = useState<FlatFile[]>([])
+  // 搜索:平台按名/路径搜索工作区(宿主 ripgrep),无需爬整棵树
+  const [searchFiles, setSearchFiles] = useState<NamedFile[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
 
-  // 当搜索框有内容时，异步加载所有文件用于搜索
   useEffect(() => {
     if (q === '' || !root) {
       setSearchFiles([])
       setSearchLoading(false)
       return
     }
-    // 平台面:按名/路径搜索工作区(宿主 ripgrep,尊重 .gitignore 与排除规则),无需爬整棵树
     const scope = platformScope(root, sessionId, effectiveCwd)
-    if (scope !== null) {
-      const ctl = new AbortController()
-      setSearchLoading(true)
-      const timer = setTimeout(() => {
-        void remoteSearchNames(scope.sessionId, q, {
-          // 与目录树 + 宿主内容搜索保持一致:噪声目录永远不搜(即使树里设置成显示),
-          // 隐藏文件永远可搜(树本身不过滤点文件),不按 .gitignore 过滤。
-          excludedPaths: NOISE,
-          includeHidden: true,
-          respectGitignore: false,
-        }, ctl.signal).then(async (res) => {
-          if (ctl.signal.aborted) return
-          const base = normalizeRoot(root)
-          if (res.ok) {
-            setSearchFiles(res.matches.map((m) => ({
-              rel: m.path,
-              name: basename(m.path),
-              type: m.type,
-              path: `${base}/${m.path}`,
-            })))
-            setSearchLoading(false)
-            return
-          }
-          // 宿主 ripgrep 不可用等装配性失败:回退旧通道整树列举,避免「搜不到但文件明明在」
-          if (!shouldFallbackToLegacy(res.code) && res.code !== 'workspace-file/search-failed') {
-            setSearchFiles([])
-            setSearchLoading(false)
-            return
-          }
-          const files = await fetchAllFiles(root)
-          if (ctl.signal.aborted) return
-          setSearchFiles(files)
-          setSearchLoading(false)
-        })
-      }, 200)
-      return () => { clearTimeout(timer); ctl.abort() }
+    if (scope === null) {
+      setSearchFiles([])
+      setSearchLoading(false)
+      return
     }
-    let cancelled = false
+    const ctl = new AbortController()
     setSearchLoading(true)
-    fetchAllFiles(root).then((files) => {
-      if (!cancelled) {
-        setSearchFiles(files)
+    const timer = setTimeout(() => {
+      void remoteSearchNames(scope.sessionId, q, {
+        // 与目录树 + 宿主内容搜索保持一致:噪声目录永远不搜(即使树里设置成显示),
+        // 隐藏文件永远可搜(树本身不过滤点文件),不按 .gitignore 过滤。
+        excludedPaths: NOISE,
+        includeHidden: true,
+        respectGitignore: false,
+      }, ctl.signal).then((res) => {
+        if (ctl.signal.aborted) return
+        const base = normalizeRoot(root)
+        setSearchFiles(res.ok
+          ? res.matches.map((m) => ({
+            rel: m.path,
+            name: basename(m.path),
+            type: m.type,
+            path: `${base}/${m.path}`,
+          }))
+          : [])
         setSearchLoading(false)
-      }
-    })
-    return () => { cancelled = true }
+      })
+    }, 200)
+    return () => { clearTimeout(timer); ctl.abort() }
   }, [q, root, c.hideNoise, sessionId, effectiveCwd])
 
-  // 内容搜索(宿主侧 grep,/dsh-we/api/search):防抖 300ms,序号丢弃过期响应
+  // 内容搜索(Remote `workspaceExplorer.contentSearch`):防抖 300ms,序号丢弃过期响应
   const [contentHits, setContentHits] = useState<SearchHit[]>([])
   const [contentLoading, setContentLoading] = useState(false)
   const [contentTruncated, setContentTruncated] = useState(false)
@@ -1165,19 +1075,35 @@ function Panel(props: {
       setContentTruncated(false)
       return
     }
+    if (explorerHostFace() === null) {
+      setContentHits([])
+      setContentLoading(false)
+      setContentTruncated(false)
+      return
+    }
     setContentLoading(true)
+    const ctl = new AbortController()
     const timer = setTimeout(() => {
-      api<SearchResult>('search', { root, q })
-        .then((res) => {
-          if (contentSeq.current !== seq) return
-          setContentHits(res.ok && Array.isArray(res.hits) ? res.hits : [])
-          setContentTruncated(res.truncated === true)
-          setContentLoading(false)
-        })
-        .catch(() => { if (contentSeq.current === seq) setContentLoading(false) })
+      void remoteContentSearch({
+        root,
+        query: q,
+        // 与目录树保持一致:噪声目录永远不搜(即使树里设置成显示)。
+        ignore: NOISE,
+        ...sessionId === null || sessionId === undefined ? {} : { sessionId },
+      }, ctl.signal).then((res) => {
+        if (contentSeq.current !== seq || ctl.signal.aborted) return
+        if (res.ok) {
+          setContentHits(res.hits)
+          setContentTruncated(res.truncated)
+        } else {
+          setContentHits([])
+          setContentTruncated(false)
+        }
+        setContentLoading(false)
+      })
     }, 300)
-    return () => clearTimeout(timer)
-  }, [q, root])
+    return () => { clearTimeout(timer); ctl.abort() }
+  }, [q, root, sessionId])
 
   const collectMatches = (rel: string, out: WsEntry[]): void => {
     const data = dirs[rel]
@@ -2327,9 +2253,51 @@ function applyImpl(ctx: CtxLike): void {
     // 组合未挂载 ui-context-menu:行右键退回浏览器原生菜单
   }
 
+  // ---------- 自建 Remote 命名空间(ctx.remote.workspaceExplorer,0.14) ----------
+  // 写入与内容搜索是本插件自己的 Host 能力。命名空间由本插件在客户端 `$mount`
+  // 自己手写的 Host-for-Client contribution(平台只在 dsh-api-remotes 里静态挂载
+  // 内置命名空间,第三方不会自动被发现),挂载后以 `remote.workspaceExplorer`
+  // 服务存在;不可用的组合里两个能力都退化为「无 Remote」失败,不再有旧路由。
+  try {
+    ctx.inject(['remote'], (scope) => {
+      const scoped = scope as unknown as { remote?: ExplorerRemoteLike; effect(fn: () => () => void): void }
+      const remote = scoped.remote
+      if (remote === undefined || typeof remote.$mount !== 'function') {
+        console.info('[dsh-workspace-explorer] remote.$mount unavailable; workspaceExplorer disabled')
+        return
+      }
+      let disposed = false
+      let release: (() => Promise<void>) | null = null
+      void remote.$mount(EXPLORER_CONTRIBUTION).then((dispose) => {
+        if (disposed) { void dispose(); return }
+        release = dispose
+        console.info('[dsh-workspace-explorer] workspaceExplorer remote mounted')
+      }).catch((err: unknown) => {
+        console.warn('[dsh-workspace-explorer] workspaceExplorer mount failed', String((err as Error)?.message ?? err))
+      })
+      scoped.effect(() => () => {
+        disposed = true
+        const dispose = release
+        release = null
+        if (dispose !== null) void dispose()
+      })
+    })
+    // 注入对:父 `remote` 用来读命名空间,`remote.workspaceExplorer` 等命名空间服务
+    // 真正挂载(与 workspaceFiles 的写法一致,只等父服务会撞竞态)。
+    ctx.inject(['remote', 'remote.workspaceExplorer'], (scope) => {
+      const scoped = scope as unknown as { remote?: ExplorerRemoteLike; effect(fn: () => () => void): void }
+      const face = scoped.remote?.workspaceExplorer
+      if (face === undefined) return
+      setExplorerFace(face)
+      console.info('[dsh-workspace-explorer] workspaceExplorer remote available')
+      scoped.effect(() => () => setExplorerFace(null))
+    })
+  } catch {
+    // 旧版 DSH:没有 remote 服务 → 写入/内容搜索如实失败
+  }
+
   // ---------- 平台工作区文件面(ctx.remote.workspaceFiles,DSH 0.2.2+) ----------
-  // 有它就用官方通道(会话绑定 + 平台权限 + 分页/二进制/搜索/变化流);
-  // 没有则保留旧 /dsh-we/api/* 通道(旧版 DSH)。
+  // 会话绑定 + 平台权限 + 分页/二进制/搜索/变化流;它不可用时不再有自建 HTTP 回退。
   try {
     // 两个名字都要注入(与官方消费方 dsh-client-ui-sidebar-files / dsh-api-workspace-files 一致):
     // - 'remote' 让回调里可以读 `scope.remote`(只注入命名空间会抛 cannot get property "remote" without inject);
@@ -2344,7 +2312,7 @@ function applyImpl(ctx: CtxLike): void {
       return () => setWorkspaceFilesFace(null)
     })
   } catch {
-    // 旧版 DSH / 组合未挂载 workspace-files:静默保留旧通道
+    // 旧版 DSH / 组合未挂载 workspace-files:平台面保持 null,面板按失败展示
   }
 
   // ---------- 自动设置输入桥:从 conversation.input 服务获取 setDraft ----------
@@ -2424,31 +2392,25 @@ function applyImpl(ctx: CtxLike): void {
               return []
             }
             const q = req.query.trim().toLowerCase()
-            // 平台面:直接把查询交给宿主 ripgrep,不必先爬整棵树。
+            if (q === '') return []
+            // 平台面:直接把查询交给宿主 ripgrep,不必先爬整棵树(也是唯一通道)。
             const scope = platformScope(root)
-            if (scope !== null && q !== '') {
-              const res = await remoteSearchNames(scope.sessionId, q, {
-                // 与面板搜索使用同一套可见性规则
-                excludedPaths: NOISE,
-                includeHidden: true,
-                respectGitignore: false,
-              })
-              if (res.ok) {
-                console.debug(`[dsh-workspace-explorer] @ candidates: ${res.matches.length} platform matches for "${q}"`)
-                return res.matches.slice(0, 50).map((m) => ({
-                  name: basename(m.path),
-                  description: m.type === 'directory' ? `${m.path}/` : m.path,
-                }))
-              }
+            if (scope === null) return []
+            const res = await remoteSearchNames(scope.sessionId, q, {
+              // 与面板搜索使用同一套可见性规则
+              excludedPaths: NOISE,
+              includeHidden: true,
+              respectGitignore: false,
+            })
+            if (!res.ok) {
+              console.debug('[dsh-workspace-explorer] @ candidates: name search failed', res.code)
+              return []
             }
-            const files = await fetchAllFiles(root)
-            const list = q !== ''
-              ? files.filter((f) => f.name.toLowerCase().includes(q) || f.rel.toLowerCase().includes(q))
-              : files
-            console.debug(`[dsh-workspace-explorer] @ candidates: ${list.length} files from ${root}`)
-            return list.slice(0, 50).map((f) => ({
-              name: f.name,
-              description: f.type === 'directory' ? `${f.rel}/` : f.rel,
+            console.debug(`[dsh-workspace-explorer] @ candidates: ${res.matches.length} platform matches for "${q}"`)
+            rememberLexiconPaths(root, res.matches.map((m) => (m.type === 'directory' ? `${m.path}/` : m.path)))
+            return res.matches.slice(0, 50).map((m) => ({
+              name: basename(m.path),
+              description: m.type === 'directory' ? `${m.path}/` : m.path,
             }))
           },
 
@@ -2457,11 +2419,9 @@ function applyImpl(ctx: CtxLike): void {
             const desc = pick.candidate.description ?? pick.candidate.name
             const isDir = desc.endsWith('/')
             const rel = isDir ? desc.slice(0, -1) : desc
-            // 从文件缓存查找对应的绝对路径
-            const cached = fileCache.find((f) => f.rel === rel)
             const root = getEffectiveRoot()
-            // 平台搜索结果不进 fileCache:绝对路径按根目录现拼,避免回落到相对路径
-            const absPath = cached?.path ?? (root !== null ? `${normalizeRoot(root)}/${rel}` : rel)
+            // 绝对路径按根目录现拼(平台搜索结果都带工作区相对路径)
+            const absPath = root !== null ? `${normalizeRoot(root)}/${rel}` : rel
             const useRel = cfg.refStyle === 'relative' && root !== null && root === activeCwd
             const p = useRel ? rel : absPath
             console.debug('[dsh-workspace-explorer] @ onPick:', isDir ? `@${p}/` : `@${p}`)
@@ -2469,15 +2429,10 @@ function applyImpl(ctx: CtxLike): void {
           },
 
           lexicon(_session) {
-            // 返回文件路径,让 @path/to/file 被高亮装饰
+            // 返回最近见过的文件路径,让 @path/to/file 被高亮装饰(数据来自平台按名搜索)。
             const root = getEffectiveRoot()
-            if (!root || fileCache.length === 0 || fileCacheRoot !== root) return undefined
-            const paths: string[] = []
-            for (const f of fileCache) {
-              paths.push(f.type === 'directory' ? `${f.rel}/` : f.rel)
-              if (paths.length >= 500) break
-            }
-            return paths
+            if (!root || lexiconRoot !== root || lexiconPaths.length === 0) return undefined
+            return lexiconPaths.slice(0, 500)
           },
         })
   })

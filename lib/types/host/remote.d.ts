@@ -1,0 +1,192 @@
+import type { Context } from '@deepseek-ai/cordis';
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+import { type ContentSearchResult } from './search';
+/** 单次写入上限:超过即拒绝(原 `WRITE_MAX_BYTES`,防止一次调用把宿主内存/磁盘打满)。 */
+export declare const WRITE_MAX_BYTES: number;
+/** Remote 命名空间 / Cordis 服务键。 */
+export declare const EXPLORER_NAMESPACE = "workspaceExplorer";
+/** 本命名空间的失败码(与平台 `RemoteError` 的 details 映射合并声明)。 */
+declare module '@deepseek-ai/dsh-typert-protocol' {
+    interface RemoteErrorDetailsMap {
+        /** 请求体字段缺失或类型不对(SRC 回退不校验业务类型,由方法自己兜底)。 */
+        'workspace-explorer/bad-request': {
+            readonly field?: string;
+        };
+        /** 根目录不在宿主允许的工作区范围内。 */
+        'workspace-explorer/root-not-allowed': {
+            readonly root?: string;
+        };
+        /** 相对路径含 `..` / `.` / 空段,或拼出的绝对路径越出根目录。 */
+        'workspace-explorer/path-escapes-root': {
+            readonly path?: string;
+        };
+        /** 写入目标本身是符号链接(拒绝写穿到链接指向的文件)。 */
+        'workspace-explorer/symlink-target': {
+            readonly path?: string;
+        };
+        /** 内容超过单次写入上限。 */
+        'workspace-explorer/too-large': {
+            readonly size: number;
+            readonly limit: number;
+        };
+        /** 文件在打开后、保存前被外部改动。 */
+        'workspace-explorer/file-changed': {
+            readonly currentSize?: number;
+            readonly currentVersion?: string;
+        };
+        /** 宿主没有可用的子进程服务,内容搜索不可用。 */
+        'workspace-explorer/search-unavailable': {};
+        /** 内容搜索无法启动或进程异常退出。 */
+        'workspace-explorer/search-failed': {
+            readonly reason?: string;
+        };
+        /** 原子写入失败(权限 / 磁盘等)。 */
+        'workspace-explorer/write-failed': {
+            readonly reason?: string;
+        };
+    }
+}
+/** 写入请求(客户端 → Host)。 */
+export interface WriteRequest {
+    /** 面板当前根目录(绝对路径);必须是允许的工作区之一。 */
+    root: string;
+    /** 相对根目录的路径;不得含 `..` / `.` / 空段。 */
+    rel: string;
+    /** 完整的新内容。 */
+    content: string;
+    /** 打开文件时的大小:与磁盘不一致则拒绝保存。 */
+    expectedSize?: number;
+    /** 可选的新鲜度标记(本服务用 `size:mtime` 计算)。 */
+    expectedVersion?: string;
+    /** 当前 Session id:用于把该 Session 的 cwd 加入允许根目录。 */
+    sessionId?: string;
+}
+/** 写入成功的结果。 */
+export interface WriteResult {
+    /** 写入后的字节数。 */
+    size: number;
+    /** 写入后的新鲜度标记(`<size>:<mtimeMs>`)。 */
+    version: string;
+    /** 落地后的绝对路径。 */
+    path: string;
+}
+/** 内容搜索请求(客户端 → Host)。 */
+export interface ContentSearchRequest {
+    /** 面板当前根目录(绝对路径)。 */
+    root: string;
+    /** 查询串(大小写不敏感的子串)。 */
+    query: string;
+    /** 额外跳过的目录名(面板「隐藏噪声目录」开关)。 */
+    ignore?: readonly string[];
+    /** 当前 Session id:用于把该 Session 的 cwd 加入允许根目录。 */
+    sessionId?: string;
+}
+/** 宿主工作区注册表的结构子集(`ctx.workspaceRegistry`)。 */
+export interface WorkspaceRegistryLike {
+    list(): ReadonlyArray<{
+        path: string;
+    }>;
+}
+/** 沙箱策略的结构子集(`ctx.sandboxPolicy`):部署级 workspace 根。 */
+export interface SandboxPolicyLike {
+    readonly workspaceRoot: string;
+}
+/** 会话表的结构子集(`ctx.sessions`):取 Session 的 cwd。 */
+export interface SessionsLike {
+    get(id: string): {
+        readonly header?: {
+            readonly cwd?: string;
+        };
+    } | undefined;
+}
+/** 一次写入用到的宿主管线(测试可注入替身)。 */
+export interface WriteHooks {
+    /** 允许的根目录;`null` 表示宿主没有任何可信根目录 → 默认拒绝。 */
+    roots: readonly string[] | null;
+}
+/** 把路径折叠成可与白名单比较的绝对路径(折叠 `..`/`.`/重复分隔符)。 */
+export declare function resolveRootPath(root: string): string | null;
+/** `resolved` 是否等于 `base` 或位于其下(两者都应已折叠)。 */
+export declare function isUnderBase(base: string, resolved: string): boolean;
+/**
+ * 请求的根目录是否落在允许列表之内。
+ * @param roots - 允许的根目录;`null` 表示宿主无法给出可信根目录。
+ * @returns 只有 `roots` 非空且 `root` 位于其中才为 true(默认拒绝)。
+ */
+export declare function isRootAllowed(roots: readonly string[] | null, root: string): boolean;
+/**
+ * 目标路径(真实路径)是否仍在根目录(真实路径)之内。
+ *
+ * 用于挡住符号链接逃逸:白名单只比较请求里的字符串根,`/ws/link -> /etc` 这种
+ * 链接会把后续读写带到工作区之外,所以落地前再按 `realpath` 复核一次;
+ * 目标尚不存在(新建文件)时用最近的已存在祖先判定。
+ */
+export declare function staysInsideRoot(rootAbs: string, targetAbs: string): Promise<boolean>;
+/** 拒绝符号链接目标(realpath 已解析,这里防「检查后被替换成链接」的竞态)。 */
+export declare function isSymlinkTarget(targetAbs: string): Promise<boolean>;
+/**
+ * 把「根目录 + 相对路径」解析为绝对路径,并校验 rel 不含危险段。
+ * @returns 绝对路径或错误码(与旧实现一致)。
+ */
+export declare function resolveRel(root: string, rel: string): {
+    abs: string;
+} | {
+    error: string;
+};
+/** 文件的新鲜度标记:大小 + mtime(不解析、只做相等比较)。 */
+export declare function versionOf(info: {
+    size: number;
+    mtimeMs: number;
+}): string;
+/**
+ * 校验一次写入请求的字段形状(SRC 回退不做类型校验,这里是唯一兜底)。
+ * @throws RemoteError(`workspace-explorer/bad-request`) 字段缺失或类型不对。
+ */
+export declare function parseWriteRequest(raw: unknown): WriteRequest;
+/** 校验一次内容搜索请求的字段形状。 */
+export declare function parseContentSearchRequest(raw: unknown): ContentSearchRequest;
+/**
+ * 写入一个工作区文件(纯函数,便于单元测试)。
+ *
+ * 顺序:根白名单 → `resolveRel` → realpath 包含性 → 符号链接目标 → 体积上限
+ * → 冲突检测 → 原子替换。任何一步失败都抛 `RemoteError`,不落半份内容。
+ *
+ * @param request - 已通过 {@link parseWriteRequest} 的请求。
+ * @param hooks - 允许根目录。
+ * @returns 写入后的大小、版本与绝对路径。
+ */
+export declare function writeWorkspaceFile(request: WriteRequest, hooks: WriteHooks): Promise<WriteResult>;
+/**
+ * `workspaceExplorer` Remote 服务。
+ *
+ * 继承平台的 `TypertRemoteService` 并用 `@Remote` 标记公开方法:网关的 SRC
+ * 反射回退据此发现 endpoint(`typertRemote` 绑定 + 原型上的方法标记),
+ * 无需构建期生成产物。方法参数必须是简单标识符(SRC 的限制),因此对外形状是
+ * `write(request, signal)` / `contentSearch(request, signal)`,wire 字段名 `request`。
+ */
+export declare class WorkspaceExplorerService extends TypertRemoteService {
+    private readonly services;
+    /**
+     * @param ctx - 插件入口的 Cordis Context。
+     */
+    constructor(ctx: Context);
+    /**
+     * 本次调用允许的根目录:登记工作区 ∪ 部署 workspace 根 ∪ Session cwd。
+     * @returns 允许的根目录;一个都取不到时返回 `null`(默认拒绝写入)。
+     */
+    private explorerRoots;
+    /**
+     * 保存一个工作区文本文件。
+     * @param request - 根目录、相对路径、完整内容与可选的冲突检测字段。
+     * @param signal - 调用方的取消信号(写入开始后由原子替换自行完成)。
+     * @returns 写入后的大小、版本与绝对路径。
+     */
+    write(request: WriteRequest, signal: AbortSignal): Promise<WriteResult>;
+    /**
+     * 在工作区内做内容搜索(平台打包 ripgrep)。
+     * @param request - 根目录、查询串与额外忽略目录。
+     * @param signal - 取消信号:直接终止 ripgrep 子进程。
+     * @returns 命中、扫描文件数与截断标记。
+     */
+    contentSearch(request: ContentSearchRequest, signal: AbortSignal): Promise<ContentSearchResult>;
+}

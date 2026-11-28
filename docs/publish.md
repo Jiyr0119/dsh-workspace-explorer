@@ -26,8 +26,8 @@ dsh plugin --profile preflight add -w "file:$(pwd)"
 dsh --profile preflight --dump-config >/dev/null && echo OK
 rm -rf "$HOME/.dsh/profiles/preflight"
 
-# 3) Host 路由功能验证:真实 webServer 服务 + 全部 /dsh-we/api/* 路由
-#    (见仓库 .wecheck 系列临时脚本:list / config / peek / bad-rel 校验)
+# 3) Host Remote 功能验证:装进真实 profile 后,面板里试一次「保存」与「内容搜索」
+#    (Host 侧不再注册任何 /dsh-we/api/* 路由;契约见 test/remote.test.ts)
 
 # 4) 真实挂载确认(浏览器):装进真实 web profile 并重启 dsh web
 #    dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
