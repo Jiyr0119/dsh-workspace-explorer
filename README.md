@@ -13,7 +13,7 @@
   ⭐ If you find this useful, give it a Star — it makes the author's day &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-workspace-explorer">★ Give a Star</a>
 </p>
 
-> A workspace file explorer for the DeepSeek Harness Web UI: a **“Workspace Files” capsule button in the session header** (feature name + folder icon, beside the Session log button) opens an animated popup showing the current workspace's directory tree — click or drag a file to send its reference to the model.
+> A workspace file explorer for the DeepSeek Harness Web UI: a **“Workspace Files” capsule button in the session header** (feature name + folder icon, beside the Session log button) opens the explorer as a **native right-sidebar tab** — browse the current workspace's tree, search names and contents, and send canonical `@path` references to the model.
 
 Inspired by the VS Code / Cursor project tree, filling the gap of a missing directory view in DSH after workspaces are added.
 
@@ -26,38 +26,54 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 <details>
 <summary><b>Screenshots</b> · 截图</summary>
 
-![Panel](assets/screenshots/panel.png)
+*Files tab: the workspace tree docked in DSH's native right-sidebar tab.*
 
-![File tree](assets/screenshots/tree.png)
+![Files tab](assets/screenshots/panel.png)
 
-![Preview](assets/screenshots/preview.png)
+*ARIA tree with roving keyboard focus and the platform context menu.*
 
-![Edit mode](assets/screenshots/edit.png)
+![File tree with keyboard focus](assets/screenshots/tree.png)
 
-![Insert & send](assets/screenshots/insert.png)
+*Search: file-name matches plus content hits with highlighted snippets and `:line` chips.*
+
+![Name and content search](assets/screenshots/search.png)
+
+*“Changes this turn”: every file the current turn touched, with `+N −M`.*
+
+![Changes this turn group](assets/screenshots/changes.png)
+
+*The editor modal after saving: `+8 −1` and the unified diff.*
+
+![Editor modal with unified diff](assets/screenshots/edit.png)
+
+*Settings: noise dirs, file sizes, reference format and width, persisted in the Profile.*
+
+![Settings tab](assets/screenshots/settings.png)
+
+*All screenshots are rendered from the real components with deterministic fixtures by [`tools/screenshot/`](tools/screenshot/) (`npm run screenshots`) — no hand-drawn mock-ups. The platform's own document preview is intentionally not mocked.*
 
 </details>
 
 ## Features
 
-- 📂 **Animated popup** — a **“Workspace Files” capsule button** (feature name + folder icon, same style as the native **Session log** download button) sits in the session header and opens a floating panel with a spring-like fade/scale-in animation; the popup is measured live to sit **between the session header and the composer** (the chat area's right side), so it never covers the input box
+- 📂 **Session-header entry** — a **“Workspace Files” capsule button** (feature name + folder icon, same style as the native **Session log** button) sits in the session header and opens the explorer tab; `/files` and ⌘/Ctrl+Shift+E do the same, and older DSH builds fall back to the floating panel
 - 🗂 **Top tab bar** — switch between Files and Settings; the Settings page tunes behavior live (hide noise dirs, show sizes, reference format, panel width) and mirrors into DSH Settings → Workspace Explorer
 - 🗂 **Lazy-loading tree** — directories load on demand; noise dirs (`node_modules`, `.git`, `dist`, `__pycache__`, …) are hidden automatically
 - 🎨 **File-type icons** — filled, color-coded document badges per extension (TS / JS / Python / JSON / Markdown / image / config / shell, …); amber folders that brighten when expanded
-- 🖱 **Click to insert** — click a file row to append a `[file: relative-path]` reference to the composer; after sending, the model resolves it with its `read` tool
-- 🖱 **Drag & drop** — drop a file into the composer to insert at the caret (fullscreen dashed hint); dropping elsewhere appends to the end. **Folders are draggable too** — dropping a directory inserts a depth-limited compact tree listing
-- 🖱 **Multi-select & batch insert** — Shift / ⌘ click to select multiple rows, then insert all of them at once (files → references, folders → tree listings)
-- 🌓 **Theme-aware** — built entirely on DSH's `--dsw-alias-*` design tokens; adapts to light/dark with a native dialog look (16px radius, lv3 shadow)
-- 🔍 **Search & filter** — filter files by name across loaded directories (flat result list with a match count)
+- 🖱 **Click to preview, insert on demand** — clicking a file row opens the platform's document preview; append an `@path` reference with the row-end button, a drag, a multi-select insert or the context menu
+- 🖱 **Drag & drop** — drop a file into the composer to insert at the caret (fullscreen dashed hint); dropping elsewhere appends to the end. **Folders are draggable too** — dropping a directory inserts an `@dir/` reference
+- 🖱 **Multi-select & batch insert** — Shift / ⌘ click to select multiple rows, then insert all of them at once as `@` references
+- 🌓 **Theme-aware** — built entirely on DSH's `--dsw-alias-*` design tokens; adapts to light/dark with a native tab/dialog look
+- 🔍 **Name + content search** — file-name matches from the platform search, content hits from packaged ripgrep with `:line` chips and highlighted snippets
 - 👁 **Platform-native preview** — clicking a row opens DSH's own document preview (markdown, HTML, images, PDF, Office, Excel, incremental paging, `:line` jump); the plugin no longer renders its own viewer
 - ✏️ **Editing with conflict detection** — an accessible modal (opened from the row menu or the preview header) saves with `expectedVersion` + `expectedSize`, refuses to overwrite a file changed outside, and shows `+N −M` plus a unified diff after saving
 - 🗂 **Native right-sidebar tab** — the explorer docks as a first-class DSH right-sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; the header pill opens it via `ctx.sidebarRight.openTab(kind)`
 - 🖱 **Platform context menu** — row actions (insert reference / insert content / open at line / copy path) are contributed to DSH's shared `file` and `directory` menus, so they also appear in file menus opened by other plugins, with the platform's focus, keyboard and dismissal behaviour
-- 🔄 **Live refresh** — expanded directories and the open preview follow `workspaceFiles.changes`, so external edits show up without pressing refresh
+- 🔄 **Live refresh** — expanded directories follow `workspaceFiles.changes`, so external edits show up without pressing refresh
 - 🌍 **Eight languages** — zh, en and the six DSH built-in locales (ja, es, fr, de, ru, pt), with a parity test so no locale falls back to a raw key
 - ⌨️ **Shortcut command** — `workspace.explorer.open` (⌘/Ctrl+Shift+E) opens the explorer tab; customizable and searchable from DSH's command surface
 - 💾 **Remembers where you were** — per-session root, expanded folders, search text and active tab persist across tab switches, sidebar collapse and reloads (`keepMounted`)
-- ♿ **ARIA tree** — real `tree`/`treeitem` semantics with roving tabindex and full arrow-key navigation (↑↓ / → / ← / Home / End); the in-row preview and hit-line controls are mouse affordances only, with keyboard equivalents on P and the context menu
+- ♿ **ARIA tree** — real `tree`/`treeitem` semantics with roving tabindex and full arrow-key navigation (↑↓ / → / ← / Home / End); the in-row insert button and the hit-line chip are mouse affordances only, with keyboard equivalents on P and the context menu
 - 🚀 **Built for big repos** — 800-row render budget with "show more", plus `content-visibility` so off-screen rows cost nothing
 - ⌨️ **`/files` command** — open the explorer from the `/` menu without submitting a message (action command via `ctx.commandUi`)
 - 🔍 **Review what you saved** — after an edit, a compact `+N −M` and a unified-diff toggle (3 context lines, hunk headers, capped) let you check the change in place

@@ -13,7 +13,7 @@
   ⭐ 顺手留颗 Star,作者能高兴一整天 &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-workspace-explorer">行,给你一颗 Star</a>
 </p>
 
-> 给 DeepSeek Harness Web UI 的工作区文件资源管理器:会话头部一个**「工作区文件」胶囊按钮**(功能名称 + 文件夹图标,与 Session log 按钮同排)打开动画弹窗,展示当前工作区目录树;点击或拖拽文件即可把文件引用发给大模型。
+> 给 DeepSeek Harness Web UI 的工作区文件资源管理器:会话头部一个**「工作区文件」胶囊按钮**(功能名称 + 文件夹图标,与 Session log 按钮同排)把资源管理器打开为**原生右侧栏 tab**——浏览当前工作区目录树、按文件名/内容搜索,并把规范的 `@路径` 引用发给大模型。
 
 灵感来自 VS Code / Cursor 的项目目录树,弥补 DSH 添加工作台后没有目录视图的空白。
 
@@ -26,28 +26,44 @@
 <details>
 <summary><b>截图</b> Screenshots</summary>
 
-![面板](assets/screenshots/panel.png)
+*文件页:停靠在 DSH 原生右侧栏 tab 里的工作区目录树。*
 
-![目录树](assets/screenshots/tree.png)
+![文件页](assets/screenshots/panel.png)
 
-![分屏预览](assets/screenshots/preview.png)
+*ARIA tree:键盘 roving 焦点环与平台右键菜单。*
 
-![编辑模式](assets/screenshots/edit.png)
+![目录树与键盘焦点](assets/screenshots/tree.png)
 
-![插入并发送](assets/screenshots/insert.png)
+*搜索:文件名匹配 + 内容命中,带高亮片段与 `:line` 行号。*
+
+![文件名与内容搜索](assets/screenshots/search.png)
+
+*「本轮改动」:本轮改过的每个文件与 `+N −M`。*
+
+![本轮改动分组](assets/screenshots/changes.png)
+
+*保存后的编辑模态:`+8 −1` 与 unified diff。*
+
+![编辑模态与 unified diff](assets/screenshots/edit.png)
+
+*设置页:噪声目录、文件大小、引用格式与宽度,保存在 Profile 里。*
+
+![设置页](assets/screenshots/settings.png)
+
+*全部截图都由 [`tools/screenshot/`](tools/screenshot/) 用真实组件 + 固定夹具渲染(`npm run screenshots`),不是手绘 mock;平台自己的文档预览未被仿制。*
 
 </details>
 
 ## 功能特性
 
 - 🗂 **原生右侧栏 tab** — 会话头部右侧(与 session log 同排)的**「工作区文件」胶囊按钮**点击后,通过 `ctx.sidebarRight.openTab(kind)` 在右侧栏打开本插件的**一等 tab**:可停靠、浮出、全屏、分栏,布局按会话持久化,并继承平台的揭示发光、`aria-current`、焦点管理与窄屏布局(旧组合自动退回浮层)
-- 🗂 **顶部 Tab 栏** — 弹窗顶部点击「文件 / 设置」切换页面;设置页实时调节行为(隐藏噪声目录、显示大小、引用格式、预览行数、面板宽度),并同步进 DSH 设置 → 工作区文件
+- 🗂 **顶部 Tab 栏** — tab 内点「文件 / 设置」切换页面;设置页实时调节行为(隐藏噪声目录、显示大小、引用格式、面板宽度),并同步进 DSH 设置 → 工作区文件
 - 🗂 **懒加载展开** — 目录按需加载,自动隐藏 `node_modules` / `.git` / `dist` / `__pycache__` 等噪声目录
 - 🎨 **文件类型图标** — 按扩展名着色的实心文档徽标(TS / JS / Python / JSON / Markdown / 图片 / 配置 / 脚本等),目录为琥珀色文件夹、展开态高亮
 - 🌍 **8 种语言** — 中文、英文 + DSH 内置的日/西/法/德/俄/葡,并有语言一致性测试保证不漏词成键名
 - ⌨️ **快捷键命令** — `workspace.explorer.open`(⌘/Ctrl+Shift+E)打开工作区文件 tab,可自定义、可在命令面板搜索
 - 💾 **记住浏览位置** — 根目录 / 展开项 / 搜索词 / 当前 tab 按会话持久化,切 tab、折叠侧栏、刷新后都能回到原处(原生 tab 加 `keepMounted`)
-- ♿ **真正的 ARIA tree** — `tree`/`treeitem` 语义 + roving tabindex + 完整方向键导航(↑↓ / → / ← / Home / End);行内预览与命中行号改为鼠标操作,键盘等价路径是 P 键与右键菜单
+- ♿ **真正的 ARIA tree** — `tree`/`treeitem` 语义 + roving tabindex + 完整方向键导航(↑↓ / → / ← / Home / End);行内插入按钮与命中行号改为鼠标操作,键盘等价路径是 P 键与右键菜单
 - 🚀 **大仓库不卡** — 单次最多渲染 800 行并支持「显示更多」,行样式用 `content-visibility` 跳过视口外渲染
 - ⌨️ **`/files` 命令** — 从 `/` 菜单直接打开面板,不会把命令当消息发出去(action 型命令)
 - 🔍 **保存后可回看** — 编辑保存后显示 `+N −M`,并可切换 unified diff(3 行上下文 + hunk 头 + 上限),当场核对改了什么
@@ -55,14 +71,13 @@
 - 📎 **拖拽真附件** — 图片/PDF 拖进输入框会变成真实附件(16 MB 上限);文本文件仍插入 `@` 引用
 - 🔗 **引用即卡片** — 插入的 `@` 引用采用平台 tokenizer 的规范形式,发送后渲染为可点击的文件卡片,打开同一个原生预览
 - 🖱 **平台右键菜单** — 行右键不再是自绘菜单,而是注册进 DSH 共享的 `file` / `directory` 菜单(插入引用 / 插入内容 / 跳到该行 / 复制路径);定位、焦点、Escape、方向键、Shift+F10、点外部关闭与失败提示都由平台负责,同一套动作也会出现在其它插件的文件菜单里
-- 🖱 **点击插入** — 点击文件行,在输入框末尾追加 `[file: 相对路径]` 引用,发送后模型会用 `read` 读取真实内容
-- 🖱 **拖拽插入** — 文件拖到输入框内任意位置在光标处插入(带全屏虚线提示),拖到其他位置则追加到末尾;**目录也可拖拽**,松开即插入限层数的紧凑目录树文本
-- 🖱 **多选批量插入** — Shift / ⌘ 点击多选,一键批量插入(文件 → 引用,目录 → 目录树)
+- 🖱 **点击预览,按需插入** — 点击文件行打开平台文档预览;行尾按钮 / 拖拽 / 多选插入 / 右键菜单会把规范的 `@路径` 引用追加到输入框
+- 🖱 **拖拽插入** — 文件拖到输入框内任意位置在光标处插入(带全屏虚线提示),拖到其他位置则追加到末尾;**目录也可拖拽**,松开即插入 `@目录/` 引用
+- 🖱 **多选批量插入** — Shift / ⌘ 点击多选,一键把所选行批量插入为 `@` 引用
 - 🌓 **跟随主题** — 全部使用 DSH 的 `--dsw-alias-*` 设计 token,浅色/深色自动适配;原生弹窗外观(16px 圆角、lv3 阴影)
-- 🔍 **搜索过滤** — 按文件名过滤已加载目录,平铺展示结果并显示匹配数
+- 🔍 **文件名 + 内容搜索** — 文件名走平台搜索,内容命中来自内置 ripgrep,带 `:line` 行号与高亮片段
 - 👁 **平台原生预览** — 点击行打开 DSH 自带的文档预览(markdown / HTML / 图片 / PDF / Office / Excel、增量分页、`:line` 跳行);插件不再自绘查看器
 - ✏️ **带冲突检测的编辑** — 可访问的模态(从行右键或预览头部打开)以 `expectedVersion` + `expectedSize` 保存,文件被外部修改时拒绝覆盖,保存后显示 `+N −M` 与 unified diff
-- 📝 **文件编辑** — 预览面板点击「编辑」进入 textarea 编辑态,支持保存/放弃/取消;保存时检测文件外部修改
 - 🌐 **国际化** — 通过 DSH locale 服务注册中/英词典,面板跟随 DSH 界面语言切换
 
 ## 快速开始

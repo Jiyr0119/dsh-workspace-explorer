@@ -12,12 +12,12 @@ url: https://github.com/Jiyr0119/dsh-workspace-explorer
 name: Jiyr0119/dsh-workspace-explorer
 category: ui
 description:
-  en: Workspace file-tree panel for the DSH web UI, with click or drag-to-composer file references.
-  zh: 为 DSH Web UI 提供工作区文件树面板,点击或拖拽文件引用到输入框。
+  en: Workspace file-tree panel for the DSH web UI: a native right-sidebar tab with name/content search and canonical @path references.
+  zh: 为 DSH Web UI 提供工作区文件树面板:原生右侧栏 tab、文件名/内容搜索与规范的 @路径 引用。
 
 # data/screenshots.json 条目(1-8 张,GitHub 托管)/ entry for data/screenshots.json
 # "https://github.com/Jiyr0119/dsh-workspace-explorer": [
 #   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/panel.png",
 #   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/tree.png",
-#   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/insert.png"
+#   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/search.png"
 # ]

@@ -1,0 +1,414 @@
+/**
+ * Mock DSH chrome for the screenshot harness (dev-only, never shipped).
+ *
+ * The right-hand column is where the *real* plugin components render; this file
+ * only recreates the surrounding DSH Web UI (session header, chat column,
+ * composer, right-sidebar tab strip) and the dark theme token values the plugin
+ * reads through `var(--dsw-alias-*)`.
+ *
+ * Token values follow the dark values the old storefront assets were drawn
+ * with; they are ordinary CSS custom properties, so the plugin's own
+ * `var(--token, fallback)` declarations resolve to them.
+ */
+:root {
+  color-scheme: dark;
+
+  --dsw-alias-bg-layer-1: #1c1f23;
+  --dsw-alias-bg-layer-2: #26282c;
+  --dsw-alias-bg-layer-3: #303338;
+  --dsw-alias-bg-base: #15171a;
+
+  --dsw-alias-label-primary: #e9eaec;
+  --dsw-alias-label-secondary: #a3a7ad;
+  --dsw-alias-label-caption: #8a8f96;
+  --dsw-alias-label-dimmed: #6f7379;
+
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.08);
+  --dsw-alias-border-inverted: rgba(255, 255, 255, 0.18);
+
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.07);
+
+  --dsw-alias-state-business-primary: #4176e6;
+  --dsw-alias-state-success-primary: #3fb950;
+  --dsw-alias-state-error-primary: #e5484d;
+
+  --dsw-alias-scrollbar-bg-l2: rgba(255, 255, 255, 0.18);
+  --dsw-alias-scrollbar-hover-l2: rgba(255, 255, 255, 0.3);
+
+  --dsw-shadow-lv3: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --dsh-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  overflow: hidden;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: 13px/1.45 var(--dsh-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+}
+
+/* ---------------- session header (top bar) ---------------- */
+.topbar {
+  flex: none;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px 0 18px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+}
+
+.tb-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.tb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3fb950;
+  box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.14);
+}
+
+.tb-crumb-sep {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+.tb-crumb {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ghost {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 18px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ghost svg {
+  color: var(--dsw-alias-label-caption);
+}
+
+.header-widget {
+  display: inline-flex;
+}
+
+/* ---------------- chat column ---------------- */
+.shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.chat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 28px;
+}
+
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 26px 4px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.msg {
+  max-width: 620px;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.msg-user {
+  align-self: flex-end;
+  background: #2b2e33;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 14px 14px 4px 14px;
+  padding: 10px 14px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.msg-bot {
+  color: var(--dsw-alias-label-primary);
+}
+
+.msg-who {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.msg-who .badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #4176e6, #7b5cf0);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.msg p {
+  margin: 0 0 6px;
+}
+
+.msg code {
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #d7d9dd;
+}
+
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+}
+
+.tool-chip svg {
+  color: #4f8ac9;
+}
+
+.tool-chip .ok {
+  color: #3fb950;
+  font-size: 11px;
+}
+
+.composer {
+  flex: none;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 8px 4px 18px;
+}
+
+.composer-card {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  background: #0f1215;
+  padding: 12px 14px 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.composer-card textarea {
+  display: block;
+  width: 100%;
+  height: 44px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.composer-card textarea::placeholder {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.composer-foot .spacer {
+  flex: 1;
+}
+
+.send {
+  height: 30px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: #2f6fed;
+  color: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.composer-hint {
+  padding: 7px 4px 0;
+  color: var(--dsw-alias-label-dimmed);
+  font-size: 11px;
+  text-align: center;
+}
+
+/* ---------------- right sidebar (hosts the real plugin tab) ---------------- */
+.rightbar {
+  flex: none;
+  width: 384px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--dsw-alias-bg-layer-2);
+  border-left: 1px solid var(--dsw-alias-border-inverted);
+}
+
+.rb-head {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+}
+
+.rb-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12.5px;
+  cursor: default;
+}
+
+.rb-tab-on {
+  color: var(--dsw-alias-label-primary);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.rb-tab svg {
+  color: #dcb67a;
+}
+
+.rb-tab-close {
+  margin-left: 2px;
+  color: var(--dsw-alias-label-caption);
+  font-size: 13px;
+}
+
+.rb-add {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-caption);
+  font: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rb-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.rb-body > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* DSH draws thin scrollbars on panel surfaces; force a deterministic one here. */
+#panel-host ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+#panel-host ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background-clip: padding-box;
+}
+
+#panel-host ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#overlay-host {
+  position: relative;
+  z-index: 300;
+}
+
+/* Per-scene window heights: a real DSH window can be any size, and cropping the
+   mock window to the content keeps each shot free of half-cut rows / dead space. */
+body[data-scene='search'] #app {
+  height: 668px;
+}
+
+body[data-scene='settings'] #app {
+  height: 540px;
+}

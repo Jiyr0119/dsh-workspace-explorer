@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>dsh-workspace-explorer · screenshot harness</title>
+    <link rel="stylesheet" href="./chrome.css" />
+  </head>
+  <body>
+    <!--
+      Mock DSH Web UI. The right-hand column (#rightbar) is the only place where
+      real plugin components are mounted; everything else is chrome. See
+      harness.js for the fake Cordis context and the scenes.
+    -->
+    <div id="app">
+      <header class="topbar">
+        <div class="tb-left">
+          <span class="tb-dot" aria-hidden="true"></span>
+          <span>workspace</span>
+          <span class="tb-crumb-sep">/</span>
+          <span class="tb-crumb">my-app</span>
+        </div>
+        <div class="tb-right">
+          <button class="ghost" type="button">
+            会话日志
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path d="M4.5 6.5L8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <span id="header-widget" class="header-widget"></span>
+        </div>
+      </header>
+
+      <main class="shell">
+        <section class="chat" aria-label="会话">
+          <div class="chat-scroll">
+            <div class="msg msg-user">
+              auth.ts 里会话有效期写死成 30 天了，改成 7 天，再补一个 verifySession() 做统一校验。
+            </div>
+            <div class="msg msg-bot">
+              <div class="msg-who"><span class="badge">DS</span>DeepSeek</div>
+              <p>好的。我先确认 <code>src/lib/auth.ts</code> 里签发与读取会话的实现，再改有效期并补上校验函数。</p>
+              <p>改完会跑一遍 auth 相关测试，确认没有副作用。</p>
+              <span class="tool-chip">
+                <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                  <path d="M4.3 1.7h5.3l2.7 2.7v8.9a1 1 0 0 1-1 1H4.3a1 1 0 0 1-1-1V2.7a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.2" />
+                </svg>
+                读取 src/lib/auth.ts <span class="ok">完成</span>
+              </span>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="composer-card">
+              <textarea rows="2" readonly placeholder="向 DeepSeek 提问…（Enter 发送，Shift+Enter 换行）"></textarea>
+              <div class="composer-foot">
+                <span class="spacer"></span>
+                <button class="send" type="button">发送</button>
+              </div>
+            </div>
+            <div class="composer-hint">DeepSeek 可能会犯错，请核查重要信息。</div>
+          </div>
+        </section>
+
+        <aside id="rightbar" class="rightbar" aria-label="右侧栏">
+          <div class="rb-head">
+            <div class="rb-tab rb-tab-on">
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                <path d="M1.5 2.5A1.5 1.5 0 0 1 3 1h3.2l1.6 2H13a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 13 13H3a1.5 1.5 0 0 1-1.5-1.5v-9z" fill="currentColor" />
+              </svg>
+              <span>工作区文件</span>
+              <span class="rb-tab-close" aria-hidden="true">×</span>
+            </div>
+            <button class="rb-add" type="button" title="新建标签页" aria-label="新建标签页">+</button>
+          </div>
+          <div id="panel-host" class="rb-body"></div>
+        </aside>
+      </main>
+    </div>
+
+    <!-- The editor modal is registered on `shell.overlay` and renders here. -->
+    <div id="overlay-host"></div>
+
+    <script src="/node_modules/react/umd/react.production.min.js"></script>
+    <script src="/node_modules/react-dom/umd/react-dom.production.min.js"></script>
+    <script src="./fixtures.js"></script>
+    <script src="./harness.js"></script>
+  </body>
+</html>

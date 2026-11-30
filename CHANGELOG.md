@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.17.1] - 2026-11-30 — 新截图与可复现的截图工具链 / fresh screenshots
+
+### 文档与工具 Docs & tooling
+
+- **全新截图** — 旧图是 v0.5.1 的分屏预览/弹窗,与现在的原生 tab + 平台预览 + 模态编辑完全不同。新增 `tools/screenshot/`(静态服务 + React UMD + `__ModuleLoader__` 垫片 + 模拟 DSH 深色外壳),用**真实组件**渲染 6 张图:主面板、展开树(含 `:focus-visible`)、搜索(文件名 + 内容命中 + `:line`)、本轮改动、编辑模态(保存后 `+8 −1` 与 unified diff)、设置页。截图用本机 Chrome 通过 Playwright 的 `channel: 'chrome'`,**不下载浏览器**;三次运行 PNG sha256 完全一致(可复现)。同时删除已不存在的 `preview.png`/`insert.png`,README 双语与 `docs/awesome-submission.yml` 的图片引用同步更新 / **Fresh screenshots** — the old assets showed the removed v0.5.1 split-view preview. `tools/screenshot/` (static server + React UMD + a `__ModuleLoader__` shim + a mock DSH dark shell) renders six images from the real components: panel, expanded tree with `:focus-visible`, search (name + content hits with `:line`), changes group, editor modal after a real save (`+8 −1` + unified diff) and settings. Capture drives the installed Chrome through Playwright's `channel: 'chrome'` — no browser download — and three runs produce byte-identical PNGs. Stale `preview.png`/`insert.png` removed and both READMEs plus `docs/awesome-submission.yml` updated.
+- **可复现脚本** — `npm run screenshots`(`node tools/screenshot/capture.mjs`),并附 `tools/screenshot/README.md`;`tools/` 不在 npm `files` 白名单内,不会随包发布 / **Reproducible script** — `npm run screenshots`, documented in `tools/screenshot/README.md`; `tools/` is outside the npm `files` whitelist and never ships.
+- **CI 说明** — DOM 集成闸门(38 例)属于 `npm test`,现有发布流水线已经会跑,无需改 workflow;截图不在 CI 运行(依赖本机 Chrome)。
+
 ## [v0.17.0] - 2026-11-30 — 预览交给平台 / platform-native preview
 
 ### 重构 Refactor
