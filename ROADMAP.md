@@ -63,7 +63,8 @@ built-ins → remove duplication.
 
 > 主题:现在 `write` 与 `content search` 仍走自建 HTTP 路由,只能靠 Origin/CSRF 门禁兜底。
 > 把它们做成 **Typert Remote 方法**,由平台网关负责 Peer、授权、参数校验与取消。
-> 进度:第 1–4 项已落地(未发版);第 5 项仍**未验证 / needs a remote host**。Spike 结论见
+> 进度:**0.14.0 已发布**(第 1–4 项),**0.14.1** 补了输入严格校验与内容搜索 `maxFiles` 真实生效;
+> 第 5 项(远程 Host)仍**未验证 / needs a remote host**。Spike 结论见
 > [`docs/native-package.md`](./docs/native-package.md)。
 
 | # | 工作项 | 依据 | 验收 | 规模 |
@@ -121,13 +122,25 @@ built-ins → remove duplication.
 
 ---
 
+## 4.5 已发布版本 / Release history
+
+| 版本 | 主题 | 关键内容 |
+|---|---|---|
+| **0.12.0** | rc.5 适配 + 原生 tab | 清单/依赖对齐、macOS 拖拽区、原生右侧栏 tab、平台右键菜单、实时刷新、`@` 搜索改 ripgrep |
+| **0.13.0** | 平台收尾 | 8 种语言、快捷键命令、tab/引导页图标、按会话状态保活、ARIA tree + 键盘导航、行内省略号、大仓库渲染预算 |
+| **0.14.0** | Host 一等 Remote | `workspaceExplorer.write` / `contentSearch` 走 Typert Remote;删除全部 `/dsh-we/api/*` 与自建门禁;内容搜索改打包 ripgrep |
+| **0.14.1** | Remote 加固 | 方法内严格输入校验(类型/边界/体积)、内容搜索 `maxFiles` 真正终止扫描、`truncated` 语义如实 |
+
+> 发布方式:打 `vX.Y.Z` tag → GitHub Release → `publish.yml`(install → test → typecheck → 版本校验 → build → npm trusted publishing)。
+> 版本号目前由人工更新 `package.json` 与 `CHANGELOG`(自动化见 §4)。
+
 ## 5. 里程碑与判定 / Milestones
 
 | 版本 | 主题 | 判定标准(Definition of Done) |
 |---|---|---|
-| 0.13 | 平台收尾 | 8 语言、快捷键、tab 图标、状态保活、a11y AA、大树 60fps;真机 smoke 录制 |
-| 0.14 | Host Remote 化 | 零自定义 HTTP 路由;身份/授权/取消由网关负责;远程 Host 可用 |
-| 0.15 | 内置互补 | 复用内置树 Factory;交付物联动;真附件;改动文件分组 |
+| 0.13 ✅ | 平台收尾 | 8 语言、快捷键、tab 图标、状态保活、a11y AA、大树 60fps;真机 smoke 录制 |
+| 0.14 ✅ | Host Remote 化 | 零自定义 HTTP 路由;身份/授权/取消由网关负责;远程 Host **验证待做**(需一台远程 Host) |
+| 0.15 ⏳ | 内置互补 | 复用内置树 Factory;交付物联动;真附件;改动文件分组 |
 | 0.16 | Agent 侧 | 只在有数据支撑重复劳动时落地 |
 
 节奏建议:**0.13 先行**(全是低风险体验收益),`0.14` 的 spike 与 `0.13` 并行做;`0.15` 依赖 `0.14` 的通道稳定后再动,避免同时改数据层与渲染层。
