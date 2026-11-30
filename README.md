@@ -2,6 +2,8 @@
 
 **[English](README.md)** | [中文](README.zh.md)
 
+**File Search** (the right-sidebar tab label; the package keeps its original name).
+
 [![License](https://img.shields.io/github/license/Jiyr0119/dsh-workspace-explorer)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
@@ -67,7 +69,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - 🔍 **Name + content search** — file-name matches from the platform search, content hits from packaged ripgrep with `:line` chips and highlighted snippets
 - 👁 **Platform-native preview** — clicking a row opens DSH's own document preview (markdown, HTML, images, PDF, Office, Excel, incremental paging, `:line` jump); the plugin no longer renders its own viewer
 - ✏️ **Editing with conflict detection** — an accessible modal (opened from the row menu or the preview header) saves with `expectedVersion` + `expectedSize`, refuses to overwrite a file changed outside, and shows `+N −M` plus a unified diff after saving
-- 🗂 **Native right-sidebar tab** — the explorer docks as a first-class DSH right-sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; the header pill opens it via `ctx.sidebarRight.openTab(kind)`
+- 🗂 **Native right-sidebar tab** — the explorer docks as a first-class DSH right-sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; open it from the right-sidebar guide page, the ⌘/Ctrl+Shift+E shortcut, or `/files` (the header entry is opt-in)
 - 🖱 **Platform context menu** — row actions (insert reference / insert content / open at line / copy path) are contributed to DSH's shared `file` and `directory` menus, so they also appear in file menus opened by other plugins, with the platform's focus, keyboard and dismissal behaviour
 - 🔄 **Live refresh** — expanded directories follow `workspaceFiles.changes`, so external edits show up without pressing refresh
 - 🌍 **Eight languages** — zh, en and the six DSH built-in locales (ja, es, fr, de, ru, pt), with a parity test so no locale falls back to a raw key
@@ -96,7 +98,7 @@ One command installs the full plugin — no build step, no config changes. The n
 dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 ```
 
-(or click the install button in the DSH market). After install, a **“Workspace Files” pill (name + icon)** appears in the session header; restart or hard-refresh the web UI if needed. This is the zero-config, no-build path.
+(or click the install button in the DSH market). After install, open the right sidebar and pick **“File Search”** on its guide page (or press ⌘/Ctrl+Shift+E, or type `/files`); restart or hard-refresh the web UI if needed. This is the zero-config, no-build path.
 
 **Way 2 · npm source package (manual paste)**
 `npm install @jiyr0119/dsh-workspace-explorer` — the package ships `dynamic/host.js` / `dynamic/client.js` for the manual paste flow below, with semver releases.
@@ -108,7 +110,7 @@ A *dynamic Cordis plugin*: no build step, no config changes — useful for quick
 2. Paste the whole [`dynamic/host.js`](./dynamic/host.js) into **Host code**.
 3. Paste the whole [`dynamic/client.js`](./dynamic/client.js) into **Client code**.
 4. `cordis_run` to activate; authorize on the Run card when it first appears.
-5. Click the **“Workspace Files” pill** (name + folder icon) in the session header → expand directories → click a file, or drag it into the composer, then send.
+5. Open **File Search** from the right-sidebar guide page, ⌘/Ctrl+Shift+E, or `/files` → expand directories → click a file, or drag it into the composer, then send.
 
 > ℹ️ **pnpm note**: modern pnpm (9/10) refuses to add a dependency at the workspace root (`ERR_PNPM_ADDING_TO_ROOT`), hence the `-w` flag above. Alternative: create `~/.dsh/profiles/web/.npmrc` containing `ignore-workspace-root-check=true`.
 
@@ -118,7 +120,7 @@ See [`docs/install.md`](./docs/install.md) for details, and [`ROADMAP.md`](./ROA
 
 ### Usage
 
-1. Click the **“Workspace Files” pill** (feature name + folder icon) at the top right of the session header, beside the Session log button, to open the explorer tab in the right sidebar.
+1. Open **File Search** from the right-sidebar guide page, with ⌘/Ctrl+Shift+E, or by typing `/files`; it docks as a tab in the right sidebar. (Settings → Show header entry re-adds a session-header pill if you prefer a visible button.)
 2. Expand directories to browse files.
 3. Click a file, or drag it into the composer, then send.
 4. Use the **Settings** tab at the top of the panel (or DSH Settings → Workspace Explorer) to adjust panel behavior.
@@ -161,7 +163,7 @@ dsh-workspace-explorer/
 | Directory listing | Host `fs.resolve` / `fs.listDir` |
 | Host→Client RPC | `harness.handle('ws-tree.list' / 'ws-tree.peek')` ↔ `host.call(...)` |
 | Popup | `shell.overlay` slot (`useWorkspaces` / `useSessions`), position measured between session header & composer |
-| Toggle button | `conversation.session.header.utilities` slot (“Workspace Files” pill: name + icon) |
+| Header entry (opt-in) | `conversation.session.header.utilities` slot, off by default (`headerEntry` setting) |
 | Composer write | `conversation.input.dock` → `inputActions.setDraft` |
 | Drag & drop | HTML5 DnD; native caret insert in the textarea, append elsewhere |
 | Theming | `--dsw-alias-*` CSS variables (light/dark) |

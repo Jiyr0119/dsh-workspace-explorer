@@ -29,7 +29,7 @@ beforeEach(() => {
 async function mountTree(): Promise<HTMLElement> {
   h.mountPanel()
   await screen.findByText('src')
-  return screen.getByRole('tree', { name: 'Workspace Files' })
+  return screen.getByRole('tree', { name: 'File Search' })
 }
 
 describe('workspace tree semantics', () => {

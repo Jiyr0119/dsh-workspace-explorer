@@ -17,8 +17,8 @@ describe('Config(settings 域 schema)', () => {
   it('字段集合与顺序与面板设置一致,且全部标记 volatile', () => {
     // toJSON() 会把子节点折叠成 uid refs 表,这里直接读 schema 实例的 dict。
     const dict = (Config as unknown as { dict?: Record<string, { meta?: Record<string, unknown> }> }).dict
-    expect(Object.keys(dict ?? {})).toEqual(['hideNoise', 'showSize', 'refStyle', 'width'])
-    for (const field of ['hideNoise', 'showSize', 'refStyle', 'width']) {
+    expect(Object.keys(dict ?? {})).toEqual(['hideNoise', 'showSize', 'refStyle', 'width', 'headerEntry'])
+    for (const field of ['hideNoise', 'showSize', 'refStyle', 'width', 'headerEntry']) {
       expect(dict?.[field]?.meta?.volatile, `${field} must be volatile`).toBe(true)
     }
   })
@@ -30,6 +30,8 @@ describe('Config(settings 域 schema)', () => {
     expect(cfg.showSize.get()).toBe(true)
     expect(cfg.refStyle.get()).toBe('relative')
     expect(cfg.width.get()).toBe(384)
+    // 头部入口默认关闭:引导页 + 快捷键 + /files 才是主入口
+    expect(cfg.headerEntry.get()).toBe(false)
   })
 
   it('合法覆盖生效', () => {

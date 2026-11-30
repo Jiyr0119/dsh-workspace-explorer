@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.18.0] - 2026-11-30 — 与内置区分开,并让头部入口默认让位 / distinct name, quieter header
+
+### 变更 Changed
+
+- **界面名称改为「文件检索」** — 与内置的「工作区文件」(`ui-sidebar-files`,⌘P)重名会让右侧栏引导页出现两个同名条目、tab 条也难区分。现在引导页/tab chip/设置页/命令与快捷键文案统一为**「文件检索 / File Search」**,并在引导页条目上声明本插件自己的命令 `workspace.explorer.open`,因此会显示 **⌘⇧E**,与内置的 ⌘P 一眼可分 / **Renamed to "File Search"** — sharing the built-in's "Workspace Files" name made the right-sidebar guide show two identical entries and made the tab strip ambiguous. The guide entry, tab chip, settings page, command and shortcut labels are now **File Search**, and the guide entry declares our own command so it displays **⌘⇧E** next to the built-in's ⌘P.
+- **会话头部入口默认关闭** — 新增 `headerEntry` 设置(默认为 `false`):默认不在会话头部占一个胶囊,入口改为右侧栏引导页、⌘⇧E 与 `/files`;需要可见按钮的用户可在设置里打开 / **Header entry is opt-in** — a new `headerEntry` setting (default `false`) removes the session-header pill; the entry points are the right-sidebar guide, ⌘⇧E and `/files`, and anyone who wants a visible button can re-enable it in settings.
+
+### 文档与截图 Docs & screenshots
+
+- 截图按新名称重新生成(主面板/tab chip 都显示「文件检索」);README 双语的入口说明改为「引导页 / ⌘⇧E / `/files`」,并注明头部入口可在设置中打开。
+
+### 测试 Tests
+
+- 304 个用例 / 21 文件(配置字段与无障碍名称的断言随重命名更新)。
+
 ## [v0.17.1] - 2026-11-30 — 新截图与可复现的截图工具链 / fresh screenshots
 
 ### 文档与工具 Docs & tooling

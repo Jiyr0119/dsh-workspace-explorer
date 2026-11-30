@@ -31,11 +31,13 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     showSize: z<boolean, boolean, "volatile-defined">;
     refStyle: z<"relative" | "absolute", "relative" | "absolute", "volatile-defined">;
     width: z<320 | 384 | 480, 320 | 384 | 480, "volatile-defined">;
+    headerEntry: z<boolean, boolean, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     hideNoise: z<boolean, boolean, "volatile-defined">;
     showSize: z<boolean, boolean, "volatile-defined">;
     refStyle: z<"relative" | "absolute", "relative" | "absolute", "volatile-defined">;
     width: z<320 | 384 | 480, 320 | 384 | 480, "volatile-defined">;
+    headerEntry: z<boolean, boolean, "volatile-defined">;
 }>>, "plain">;
 declare const _default: {
     Config: z<Schemastery.ObjectS<NoInfer<{
@@ -43,11 +45,13 @@ declare const _default: {
         showSize: z<boolean, boolean, "volatile-defined">;
         refStyle: z<"relative" | "absolute", "relative" | "absolute", "volatile-defined">;
         width: z<320 | 384 | 480, 320 | 384 | 480, "volatile-defined">;
+        headerEntry: z<boolean, boolean, "volatile-defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         hideNoise: z<boolean, boolean, "volatile-defined">;
         showSize: z<boolean, boolean, "volatile-defined">;
         refStyle: z<"relative" | "absolute", "relative" | "absolute", "volatile-defined">;
         width: z<320 | 384 | 480, 320 | 384 | 480, "volatile-defined">;
+        headerEntry: z<boolean, boolean, "volatile-defined">;
     }>>, "plain">;
     /**
      * 挂载 `workspaceExplorer` Remote 服务。

@@ -33,6 +33,7 @@ export const Config = z.object({
   showSize: z.boolean().default(true).volatile(),
   refStyle: z.union(['relative', 'absolute']).default('relative').volatile(),
   width: z.union([320, 384, 480]).default(384).volatile(),
+  headerEntry: z.boolean().default(false).volatile(),
 })
 
 export default {

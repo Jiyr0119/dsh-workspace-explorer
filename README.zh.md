@@ -2,6 +2,8 @@
 
 [English](README.md) | **中文**
 
+界面标签为**「文件检索」**(包名沿用原来的 workspace-explorer)。
+
 [![License](https://img.shields.io/github/license/Jiyr0119/dsh-workspace-explorer)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
@@ -13,7 +15,7 @@
   ⭐ 顺手留颗 Star,作者能高兴一整天 &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-workspace-explorer">行,给你一颗 Star</a>
 </p>
 
-> 给 DeepSeek Harness Web UI 的工作区文件资源管理器:会话头部一个**「工作区文件」胶囊按钮**(功能名称 + 文件夹图标,与 Session log 按钮同排)把资源管理器打开为**原生右侧栏 tab**——浏览当前工作区目录树、按文件名/内容搜索,并把规范的 `@路径` 引用发给大模型。
+> 给 DeepSeek Harness Web UI 的**文件检索**面板:从右侧栏引导页、⌘/Ctrl+Shift+E 或 `/files` 打开为**原生右侧栏 tab**——浏览当前工作区目录树、按文件名/内容搜索,并把规范的 `@路径` 引用发给大模型(会话头部入口默认可关,不挤占界面)。
 
 灵感来自 VS Code / Cursor 的项目目录树,弥补 DSH 添加工作台后没有目录视图的空白。
 
@@ -56,7 +58,7 @@
 
 ## 功能特性
 
-- 🗂 **原生右侧栏 tab** — 会话头部右侧(与 session log 同排)的**「工作区文件」胶囊按钮**点击后,通过 `ctx.sidebarRight.openTab(kind)` 在右侧栏打开本插件的**一等 tab**:可停靠、浮出、全屏、分栏,布局按会话持久化,并继承平台的揭示发光、`aria-current`、焦点管理与窄屏布局(旧组合自动退回浮层)
+- 🗂 **原生右侧栏 tab** — 从右侧栏引导页选「文件检索」、按 ⌘/Ctrl+Shift+E、或输入 `/files` 打开本插件的一等 tab(`ctx.sidebarRight.openTab`):可停靠、浮出、全屏、分栏,布局按会话持久化,并继承平台的揭示发光、`aria-current`、焦点管理与窄屏布局(旧组合自动退回浮层);会话头部入口默认关闭,可在设置里打开
 - 🗂 **顶部 Tab 栏** — tab 内点「文件 / 设置」切换页面;设置页实时调节行为(隐藏噪声目录、显示大小、引用格式、面板宽度),并同步进 DSH 设置 → 工作区文件
 - 🗂 **懒加载展开** — 目录按需加载,自动隐藏 `node_modules` / `.git` / `dist` / `__pycache__` 等噪声目录
 - 🎨 **文件类型图标** — 按扩展名着色的实心文档徽标(TS / JS / Python / JSON / Markdown / 图片 / 配置 / 脚本等),目录为琥珀色文件夹、展开态高亮
@@ -91,7 +93,7 @@
 dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 ```
 
-(或在 DSH 市场点击安装按钮)。安装后会话头部即出现**「工作区文件」胶囊(名称 + 图标)**;必要时重启或硬刷新 Web UI。这是零配置、免构建的路径。
+(或在 DSH 市场点击安装按钮)。安装后打开右侧栏,在引导页选**「文件检索」**(或按 ⌘/Ctrl+Shift+E、输入 `/files`);必要时重启或硬刷新 Web UI。这是零配置、免构建的路径。
 
 **方式二 · npm 源码包(手动粘贴)**
 `npm install @jiyr0119/dsh-workspace-explorer` — 内含 `dynamic/host.js` / `dynamic/client.js`,按方式三粘贴即可,版本随 semver 发布。

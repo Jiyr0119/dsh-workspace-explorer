@@ -54,7 +54,7 @@ describe('render budget', () => {
   it('keeps keyboard End on the last rendered row, not on an unrendered one', async () => {
     h.mountPanel()
     await screen.findByText('file-000.ts')
-    const tree = screen.getByRole('tree', { name: 'Workspace Files' })
+    const tree = screen.getByRole('tree', { name: 'File Search' })
     fireEvent.keyDown(tree, { key: 'End' })
     // 渲染上限内的最后一行是 file-799.ts(而不是 file-899.ts)
     expect(document.activeElement).toHaveAttribute('data-nav-key', 'file-799.ts')

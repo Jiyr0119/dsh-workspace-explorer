@@ -249,10 +249,12 @@ interface WsCfg {
   showSize: boolean
   refStyle: 'relative' | 'absolute'
   width: number
+  /** 是否在会话头部显示入口胶囊(默认关闭:侧栏引导页 + 快捷键 + /files 已足够)。 */
+  headerEntry: boolean
 }
 // 0.17 起预览交给平台文档预览:预览行数(peekLines)不再存在。
-const CFG_DEFAULTS: WsCfg = { hideNoise: true, showSize: true, refStyle: 'relative', width: 384 }
-const CFG_FIELDS = ['hideNoise', 'showSize', 'refStyle', 'width'] as const
+const CFG_DEFAULTS: WsCfg = { hideNoise: true, showSize: true, refStyle: 'relative', width: 384, headerEntry: false }
+const CFG_FIELDS = ['hideNoise', 'showSize', 'refStyle', 'width', 'headerEntry'] as const
 /** 设置命名空间 = 组合补丁里的 entry id(cordis.patch.yml → workspace-explorer)。 */
 const SETTINGS_NS = 'workspace-explorer'
 /** 备用命名空间:不同安装路径下 entry id 可能不同,按序探测。 */
@@ -667,8 +669,12 @@ export function DocumentActions(props: DocumentActionsProps): React.ReactNode {
 function HeaderAction() {
   const [on, setOn] = useState(getOpen())
   const [native, setNative] = useState(useNativeTab())
+  const [c, setC] = useState(getCfg())
   useEffect(() => subscribeOpen(setOn), [])
   useEffect(() => subscribeNativeTab(() => setNative(useNativeTab())), [])
+  useEffect(() => subscribeCfg(setC), [])
+  // 默认不占用会话头部:入口由右侧栏引导页、⌘⇧E 与 /files 承担;设置里可重新打开。
+  if (!c.headerEntry) return null
   const active = !native && on
   return (
     <button type="button" className={C('dshwe-hicon') + (active ? ` ${C('dshwe-hicon-on')}` : '')}
@@ -755,6 +761,8 @@ function SettingsView() {
       <div className={C('dshwe-setsec')}>{tr('settings.general')}</div>
       <SwitchRow label={tr('settings.hideNoise')} caption={tr('settings.hideNoise.desc')} checked={c.hideNoise} onChange={(v) => setCfg({ hideNoise: v })} />
       <SwitchRow label={tr('settings.showSize')} checked={c.showSize} onChange={(v) => setCfg({ showSize: v })} />
+      <SwitchRow label={tr('settings.headerEntry')} caption={tr('settings.headerEntry.desc')}
+        checked={c.headerEntry} onChange={(v) => setCfg({ headerEntry: v })} />
       <SelectRow label={tr('settings.refStyle')} value={c.refStyle} options={refOpts} onChange={(v) => setCfg({ refStyle: v as 'relative' | 'absolute' })} />
       <SelectRow label={tr('settings.width')} value={String(c.width)} options={widthOpts} onChange={(v) => setCfg({ width: Number(v) })} />
       <div className={C('dshwe-setfoot')}>
@@ -2278,6 +2286,8 @@ function applyImpl(ctx: CtxLike): void {
         guide: [{
           id: 'workspace',
           order: 20,
+          // 让引导页显示本插件自己的快捷键(与内置「工作区文件」的 ⌘P 区分开)
+          commandId: 'workspace.explorer.open',
           title: () => tr('guide.title'),
           description: () => tr('guide.description'),
           // 平台在引导页按 IconProps({ size, className }) 渲染

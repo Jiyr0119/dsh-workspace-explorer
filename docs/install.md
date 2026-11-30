@@ -12,7 +12,7 @@
 
 ## 方式一:原生安装(推荐,即装即用)
 
-npm 包同时提供原生 Host 半区(`lib/index.js`,`workspaceExplorer` Typert Remote 服务:写入 / 内容搜索 + 工作区根白名单)、可选服务与浏览器 bundle(`lib/client.js`,由 `package.json` 的 `dsh.client` 声明),一条命令装好后会话头部即出现「工作区文件」胶囊按钮(功能名称 + 文件夹图标,与 Session log 按钮同排),无需任何构建或配置:
+npm 包同时提供原生 Host 半区(`lib/index.js`,`workspaceExplorer` Typert Remote 服务:写入 / 内容搜索 + 工作区根白名单)、可选服务与浏览器 bundle(`lib/client.js`,由 `package.json` 的 `dsh.client` 声明),一条命令装好后即可从右侧栏引导页「文件检索」、⌘/Ctrl+Shift+E 或 `/files` 打开(会话头部入口默认关闭,可在设置里打开),无需任何构建或配置:
 
 ```bash
 dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
