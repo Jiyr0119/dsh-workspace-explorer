@@ -27,11 +27,26 @@ interface Recording {
   slots: Array<{ name: string; key?: string; id?: string }>
   injected: string[][]
   mounted: unknown[]
+  /** `/` 客户端命令贡献项(0.16 item 1)。 */
+  commands: Array<{
+    name: string
+    label?: () => string
+    description?: () => string
+    available: (session: { sessionId: string }) => boolean
+    ui: { kind: string; run: (session: { sessionId: string }) => void }
+  }>
+  /** 打开过的原生 tab 类型。 */
+  tabs: string[]
+  /** 命令被拒绝时经 SessionInput.notify 展示的提示。 */
+  notices: Array<{ level: string; text: string }>
 }
 
 /** 假客户端 Context:服务全部就绪,记录每次注册。 */
 function fakeContext(overrides: Record<string, unknown> = {}): { ctx: never; recorded: Recording } {
-  const recorded: Recording = { definitions: [], shortcuts: [], contributions: [], slots: [], injected: [], mounted: [] }
+  const recorded: Recording = {
+    definitions: [], shortcuts: [], contributions: [], slots: [], injected: [], mounted: [],
+    commands: [], tabs: [], notices: [],
+  }
   const slots = {
     inject(name: string, fn: () => unknown): () => void {
       fn()
@@ -45,7 +60,10 @@ function fakeContext(overrides: Record<string, unknown> = {}): { ctx: never; rec
   const services: Record<string, unknown> = {
     slots,
     locale: { register: () => () => {}, bind: () => (key: string) => key },
-    sidebarRight: { openResource: () => {}, openTab: () => {} },
+    sidebarRight: {
+      openResource: () => {},
+      openTab: (kind: string) => { recorded.tabs.push(kind) },
+    },
     sidebarRightTabs: {
       register(definition: Record<string, unknown>): () => void {
         recorded.definitions.push(definition)
@@ -72,9 +90,22 @@ function fakeContext(overrides: Record<string, unknown> = {}): { ctx: never; rec
         return Promise.resolve(async () => {})
       },
     },
-    sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} }, scope: () => undefined },
+    sessions: {
+      list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} },
+      scope: (id: string) => ({ id }),
+    },
     uiSession: { adapter: { current: { getSnapshot: () => ({ key: undefined }), subscribe: () => () => {} } } },
-    conversation: { input: { for: () => ({}) } },
+    conversation: {
+      input: {
+        for: () => ({ notify: (level: string, text: string) => { recorded.notices.push({ level, text }) } }),
+      },
+    },
+    commandUi: {
+      register(contribution: Recording['commands'][number]): () => void {
+        recorded.commands.push(contribution)
+        return () => {}
+      },
+    },
     inputTriggers: { registerSource: () => () => {} },
     configForms: undefined,
     workspaces: undefined,
@@ -163,6 +194,53 @@ describe('client wiring (P2)', () => {
     expect(outcome.status).toBe('blocked')
     expect(typeof outcome.reason).toBe('string')
     expect(outcome.reason).not.toBe('shortcut.noSession')
+  })
+
+  it('registers one localized /files client command that opens the native tab', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    // commandUi 以可选依赖注入(组合未挂载时只是少一个命令)
+    expect(recorded.injected).toContainEqual(['commandUi'])
+    expect(recorded.commands).toHaveLength(1)
+    const command = recorded.commands[0]
+    if (command === undefined) throw new Error('missing /files command')
+    // 斜杠名就是平台命令名,和已注册的快捷键命令 id 不同,不会冲突
+    expect(command.name).toBe('files')
+    expect(command.name).not.toBe('workspace.explorer.open')
+    expect(typeof command.label?.()).toBe('string')
+    expect(command.label?.()).not.toMatch(/^[\w.]+$/)
+    expect(typeof command.description?.()).toBe('string')
+    expect(command.description?.()).not.toMatch(/^[\w.]+$/)
+    // 贡献项的 available 只有 boolean(没有 reason 载荷):行保持可调用,
+    // 可用性判据放在 run() 里,以便给出本地化原因
+    expect(command.available({ sessionId: 's1' })).toBe(true)
+    expect(command.ui.kind).toBe('action')
+    command.ui.run({ sessionId: 's1' })
+    expect(recorded.tabs).toEqual(['workspace-explorer'])
+  })
+
+  it('blocks /files with a localized reason when the sidebar has no session surface', () => {
+    const { ctx, recorded } = fakeContext({
+      sidebarRight: { openResource: () => {}, openTab: () => {}, commandTarget: () => undefined },
+    })
+    apply(ctx)
+    const command = recorded.commands[0]
+    if (command === undefined) throw new Error('missing /files command')
+    // 与快捷键同一判据:没有会话面 → 不打开 tab,经 composer notice 给出本地化原因
+    // (贡献项没有 blocked+reason 返回值,reason 只能走 SessionInput.notify)
+    command.ui.run({ sessionId: 's1' })
+    expect(recorded.notices).toHaveLength(1)
+    expect(recorded.notices[0]?.level).toBe('error')
+    expect(recorded.notices[0]?.text).not.toMatch(/^[\w.]+$/)
+    expect(recorded.tabs).toEqual([])
+  })
+
+  it('keeps working when the command surface is not mounted', () => {
+    const { ctx, recorded } = fakeContext({ commandUi: undefined })
+    expect(() => apply(ctx)).not.toThrow()
+    expect(recorded.commands).toHaveLength(0)
+    // 快捷键与入口按钮不受影响
+    expect(recorded.shortcuts).toHaveLength(1)
   })
 
   it('contributes row actions to both built-in target kinds', async () => {

@@ -147,3 +147,15 @@ apply(ctx)                                        apply(ctx)
 | 渲染上限 | 800 行渲染预算(大仓库不卡) |
 
 若上游愿意补一行 `renderRow` 覆盖或上述回调,本插件可以删除自绘行渲染(约 200 行),并同时获得内置树的焦点/滚动/揭示行为。
+
+## 附:0.16 agent 工具决策 / Appendix: 0.16 agent-tool decision
+
+0.16 的只读 `workspace_outline` 工具经平台核对判定 **NOT DOING**(本次不新增任何 agent 工具)。
+完整双语决策记录(平台工具清单、outline 会多出什么、重开条件)见
+[`ROADMAP.md` §0.16](../ROADMAP.md)。
+
+要点(本机 0.2.2-rc.5 核对):`@deepseek-ai/dsh-tool-fs` 的 `read` 只收普通文件
+(`src/read-target.ts` → `FS_NOT_REGULAR_FILE`),发现类能力在 `@deepseek-ai/dsh-tool-fs-search`:
+`glob` 一次调用列全树(`GLOB_MAX_RESULTS = 100`)、`grep` 一次调用返回按文件分组的行级匹配
+(`GREP_MAX_MATCHES = 250`)。「目录结构 + 定位定义」已由这两者覆盖,而 ROADMAP 要求的
+「`glob` + `read` 组合成本明显更高」没有实测数据支撑,因此不实现自建 outline/符号解析。

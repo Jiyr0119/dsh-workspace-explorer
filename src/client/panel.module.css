@@ -167,6 +167,18 @@
 .dshwe-preview-name { font-size: 12.5px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dshwe-preview-meta { font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); flex: none; }
 .dshwe-preview-pre { flex: 1; overflow: auto; margin: 0; padding: 4px 12px 10px; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary, #e8e8e8); white-space: pre; }
+/* 保存后的 diff 回看:头部紧凑增删标记 + 等宽 unified diff(截断提示在末尾) */
+.dshwe-diffstat { flex: none; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--dsw-alias-state-success-primary, #3fb950); }
+.dshwe-diff { flex: 1; overflow: auto; margin: 0; padding: 4px 12px 10px; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary, #e8e8e8); }
+.dshwe-diff-line { display: flex; gap: 6px; white-space: pre; }
+.dshwe-diff-mark { flex: none; width: 10px; text-align: center; color: var(--dsw-alias-label-caption, #8a8a8a); user-select: none; }
+.dshwe-diff-text { white-space: pre; }
+.dshwe-diff-add { color: var(--dsw-alias-state-success-primary, #3fb950); }
+.dshwe-diff-add .dshwe-diff-mark { color: inherit; }
+.dshwe-diff-del { color: var(--dsw-alias-state-error-primary, #e5484d); }
+.dshwe-diff-del .dshwe-diff-mark { color: inherit; }
+.dshwe-diff-hunk { white-space: pre; color: var(--dsw-alias-state-business-primary, #4176e6); }
+.dshwe-diff-note { padding-top: 6px; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); }
 .dshwe-preview-actions { display: flex; align-items: center; gap: 8px; padding: 0 12px 10px; flex: none; }
 /* ---- 编辑器 textarea ---- */
 .dshwe-editor {

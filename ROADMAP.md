@@ -21,7 +21,7 @@ built-ins → remove duplication.
 | 数据通道 | 读/按名搜索走 `ctx.remote.workspaceFiles`;写入/内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote(0.14 已落地,未发版);**零自建 HTTP 路由** |
 | 行交互 | 平台 `ctx.contextMenus`(`file` / `directory` 目标)+ keyed `contextMenu.icon` |
 | 实时性 | 展开目录与预览订阅 `workspaceFiles.changes`(≤24 条,增量维护,退避重连) |
-| 质量 | 178 个单元用例 / 9 个文件;`typecheck`/`build` 全绿;构建可复现;**尚无真机/端到端验证** |
+| 质量 | 241 个单元用例 / 12 个文件;`typecheck`/`build` 全绿;构建可复现;**尚无真机/端到端验证** |
 
 平台侧事实(本机 0.2.2-rc.5 核对):
 
@@ -89,12 +89,45 @@ built-ins → remove duplication.
 ### 0.16 — Agent 侧能力(有明确重复劳动才做)
 
 > 原则:agent 已有 `read`/`glob`/`grep`,**不为了"有工具"而加工具**。
+> 进度:第 1、3 项已落地(未发版);第 2 项(只读 `workspace_outline`)经平台核对后判定
+> **NOT DOING**,决策记录见本节末。
 
-| # | 工作项 | 前置判断 |
-|---|---|---|
-| 1 | `/files` 命令(斜杠命令打开面板) | 与快捷键重叠 → 只在快捷方式不够用时做 |
-| 2 | 只读工具 `workspace_outline`(目录结构 + 文件摘要) | 需先证明 `glob` + `read` 组合成本明显更高 |
-| 3 | 编辑结果"可回看"(写入后展示 diff) | 与 `workspace/changes` 联动,属于 0.15 的延伸 |
+| # | 工作项 | 依据 | 验收 | 规模 |
+|---|---|---|---|---|
+| 1 ✅ | **`/files` 斜杠命令**:`ctx.commandUi` 客户端贡献项打开「工作区文件」tab | `dsh-client-ui-commands` 的 `/` source 在候选合成时自动合并 contributions(无需额外菜单行);`available` 只有 boolean,可用性判据放在 action,与快捷键 `workspace.explorer.open` 共用右侧栏会话面判据,拒绝原因经 `SessionInput.notify` 本地化 | 8 语言标签/说明;无会话面时拒绝并给出本地化原因;命令面缺失不抛错;与快捷键命令 id 不冲突 | S |
+| 2 ⛔ | 只读工具 `workspace_outline`(目录结构 + 文件摘要) | 前置条件「`glob` + `read` 组合成本明显更高」未成立(无实测数据) | **NOT DOING**,理由与重开条件见下 | S |
+| 3 ✅ | **编辑结果"可回看"**:保存后显示 `+N −M` 并可用 `Diff` 开关看 unified diff | 0.15 编辑模式的延伸;纯函数(LCS + 上下文/hunk),无新增依赖 | 头部与成功提示同计数;diff 有上下文/`+`/`-`/等宽/截断提示;用例覆盖 CRLF、尾换行、空文件、无改动 | M |
+
+#### `workspace_outline` 决策记录 / Decision record:**NOT DOING**
+
+**平台已经给 agent 什么**(本机 DSH 0.2.2-rc.5,`app.asar` 内源码核对 / platform sources read):
+
+- `@deepseek-ai/dsh-tool-fs`:`read`(UTF-8 文本、`offset`/`limit` 分段,默认 2000 行/次)+
+  `write` / `edit` / `apply_patch`。`read` 只接受**普通文件**——`src/read-target.ts`
+  `resolveRegularReadTarget()` 对非文件返回 `FS_NOT_REGULAR_FILE`,所以目录结构只能走发现类工具。
+- `@deepseek-ai/dsh-tool-fs-search`:`glob`(打包 ripgrep `--files`,一次调用扫全树,
+  内联上限 100 条,超出分页/溢出文件)与 `grep`(`rg --json`,按文件分组、行级预览,
+  内联上限 250 匹配,`include` 收窄到单个 glob)。两者都是**一次调用扫全树**,
+  不要求按目录逐层展开。
+- 组合能力:一次 `glob` 拿到全树路径,一次 `grep`(例如 `^(export |class |def |func |function )`
+  加 `include`)拿到跨文件定义行,需要细节时再用 `read` 读 2000 行窗口。
+  「目录结构 + 定位定义」两类动作平台工具已经覆盖。
+
+**`workspace_outline` 会多出什么**:一次调用返回「目录树 + 每文件符号/行数摘要」的结构化结果,
+省去 agent 自己拼 glob/grep 输出。代价是**重复** glob(路径)与 grep(定义行)的扫描,
+而「摘要」需要语言感知的解析/启发式——平台包没有符号解析器,自建等于新增维护面与误报来源;
+模型对 glob/grep 的现有输出格式也已稳定适配。
+
+**为什么 NOT DOING**:前置条件是「需先证明 `glob` + `read` 组合成本明显更高」。
+本次没有任何实测数据支撑这个重复劳动(没有会话日志/计时能证明 outline 能省下可观的
+调用轮次或 token);在插件与本仓规模上,一次 `glob` + 一次带 `include` 的 `grep`
+已能建立目录全貌并定位定义。按「不为了有工具而加工具」原则**不实现**,本次也不新增任何 agent 工具。
+
+**重开条件 / Revisit when**(任一成立即按上述形状重开):
+
+- 同一会话内为建立目录全貌连续发生 ≥3 次 `read`(即 glob/grep 的结果不足以定位);
+- 或实测 `glob` + `grep` 的轮次/延迟/token 可测量地高于一次结构化摘要调用;
+- 或平台补上符号解析能力(那样 outline 只是聚合平台结果,不再自建解析)。
 
 ---
 
@@ -130,6 +163,7 @@ built-ins → remove duplication.
 | **0.12.0** | rc.5 适配 + 原生 tab | 清单/依赖对齐、macOS 拖拽区、原生右侧栏 tab、平台右键菜单、实时刷新、`@` 搜索改 ripgrep |
 | **0.13.0** | 平台收尾 | 8 种语言、快捷键命令、tab/引导页图标、按会话状态保活、ARIA tree + 键盘导航、行内省略号、大仓库渲染预算 |
 | **0.14.0** | Host 一等 Remote | `workspaceExplorer.write` / `contentSearch` 走 Typert Remote;删除全部 `/dsh-we/api/*` 与自建门禁;内容搜索改打包 ripgrep |
+| **0.16.0** | Agent 侧 | `/files` 客户端命令;保存后 `+N −M` 与 unified diff 回看;`workspace_outline` 决策为**不做**(有记录) |
 | **0.15.0** | 与内置互补 | 「本轮改动」分组、引用文本规范化(可点击文件卡片)、拖拽真附件;`sidebar.files.tree` 复用因上游缺 API 延后 |
 | **0.14.1** | Remote 加固 | 方法内严格输入校验(类型/边界/体积)、内容搜索 `maxFiles` 真正终止扫描、`truncated` 语义如实 |
 
@@ -143,7 +177,7 @@ built-ins → remove duplication.
 | 0.13 ✅ | 平台收尾 | 8 语言、快捷键、tab 图标、状态保活、a11y AA、大树 60fps;真机 smoke 录制 |
 | 0.14 ✅ | Host Remote 化 | 零自定义 HTTP 路由;身份/授权/取消由网关负责;远程 Host **验证待做**(需一台远程 Host) |
 | 0.15 ✅ | 内置互补(第 1 项因上游 API 缺口延后) | 复用内置树 Factory;交付物联动;真附件;改动文件分组 |
-| 0.16 | Agent 侧 | 只在有数据支撑重复劳动时落地 |
+| 0.16 | Agent 侧 | `/files` 与「编辑结果可回看」落地;`workspace_outline` 判定 **NOT DOING**(无实测重复劳动;重开条件见 §0.16) |
 
 节奏建议:**0.13 先行**(全是低风险体验收益),`0.14` 的 spike 与 `0.13` 并行做;`0.15` 依赖 `0.14` 的通道稳定后再动,避免同时改数据层与渲染层。
 

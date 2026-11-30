@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.16.0] - 2026-11-30 — Agent 侧能力 / agent-facing
+
+### 新功能 Feature
+
+- **`/files` 客户端斜杠命令** — 通过平台 `ctx.commandUi.register` 注册 action 型命令,在 `/` 菜单里可搜、可本地化,裸调用打开「工作区文件」tab(不提交消息);与快捷键命令共用同一个"是否有会话面"判据,不可用时用 `SessionInput.notify` 给出本地化原因,而不是把 `/files` 当成普通消息发出去。命令面未挂载时插件其余部分照常工作 / **`/files` client command** — an action command registered through `ctx.commandUi.register`, searchable and localized, that opens the explorer tab without submitting a message; it shares the shortcut's session-surface check and reports a localized reason instead of letting `/files` fall through as chat text, and the plugin keeps working when the command surface is absent.
+- **编辑结果可回看** — 保存后显示紧凑的 `+N −M`(预览头部 + 成功提示),并新增 **Diff 开关**:在预览面板里渲染 unified diff(3 行上下文、hunk 头、`+`/`-` 标记、200 行上限 + 「显示更多」)。算法是纯函数(公共前后缀裁剪 + LCS,4M 单元格预算外退化为整段替换以保证内存有界),CRLF/末尾换行/空文件/新文件/纯无改动/大改写都有单元测试 / **Review what you saved** — a compact `+N −M` in the preview header and success toast, plus a **Diff** toggle that renders a unified diff (3 context lines, hunk headers, 200-line cap with "show more"). The algorithm is pure (common prefix/suffix trim + LCS with a 4M-cell budget that degrades to whole-block replacement to keep memory bounded) and covers CRLF, trailing newline, empty/new/no-change files and large rewrites.
+
+### 决策 / Decision
+
+- **不做 `workspace_outline` 工具** — 平台已给 agent `read`(2000 行窗口、仅普通文件)、`glob`(上限 100)、`grep`(上限 250 命中);outline 只会重复这些扫描并额外引入符号解析器,**没有可测量的重复劳动**。决策记录(含复评条件)写在 `ROADMAP.md` §0.16 与 `docs/native-package.md` / **No `workspace_outline` tool** — the platform already gives the agent `read`, `glob` and `grep` with explicit caps; an outline would duplicate those scans and add a symbol parser with no measured duplication. The decision record and revisit conditions live in `ROADMAP.md` §0.16 and `docs/native-package.md`.
+
+### 测试 Tests
+
+- 245 个用例 / 12 个文件(新增 `diff` 19 例、命令注册接线用例)/ 245 cases across 12 files.
+
 ## [v0.15.0] - 2026-11-30 — 与内置互补 / compose with the built-ins
 
 ### 新功能 Feature

@@ -60,6 +60,8 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - 💾 **Remembers where you were** — per-session root, expanded folders, search text and active tab persist across tab switches, sidebar collapse and reloads (`keepMounted`)
 - ♿ **ARIA tree** — real `tree`/`treeitem` semantics with roving tabindex and full arrow-key navigation (↑↓ / → / ← / Home / End); the in-row preview and hit-line controls are mouse affordances only, with keyboard equivalents on P and the context menu
 - 🚀 **Built for big repos** — 800-row render budget with "show more", plus `content-visibility` so off-screen rows cost nothing
+- ⌨️ **`/files` command** — open the explorer from the `/` menu without submitting a message (action command via `ctx.commandUi`)
+- 🔍 **Review what you saved** — after an edit, a compact `+N −M` and a unified-diff toggle (3 context lines, hunk headers, capped) let you check the change in place
 - 🧾 **Changes this turn** — a group above the tree lists the files changed in the current turn (platform `workspace/changes`), each row insertable/previewable like any other
 - 📎 **Real attachments on drag** — dragging an image/PDF into the composer attaches the real file (16 MB cap); text files still insert a reference
 - 🔗 **Clickable references** — inserted `@` mentions use the platform tokenizer's canonical form, so after sending they render as file cards that open the native preview

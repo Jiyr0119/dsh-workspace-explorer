@@ -22,6 +22,8 @@ import { attachMediaType, mentionFor } from './mention'
 import type { MentionContext } from './mention'
 import { changedRows, latestChangesAnnouncement } from './changes'
 import type { ChangedRow, SessionEventEntryLike } from './changes'
+import { DIFF_MAX_LINES, formatChangeStat, unifiedDiff } from './diff'
+import type { UnifiedDiff } from './diff'
 import type {
   ExplorerChangesPayload, ExplorerRemoteLike, FileDragFace, PlatformFailure, PreparedFileDrag, SearchHit,
   WorkspaceFilesFace,
@@ -42,6 +44,10 @@ const MAX_RESTORE_DIRS = 50
 const TAB_ID = '@jiyr0119/dsh-workspace-explorer'
 /** tab 类型:页面类型(不认领资源地址),由 `ctx.sidebarRight.openTab(kind)` 打开。 */
 const TAB_KIND = 'workspace-explorer'
+/** `/files` 客户端命令:斜杠名(平台菜单里的命令名)与插件命名空间内的命令 id。 */
+const FILES_COMMAND_NAME = 'files'
+/** 命令 id 沿用插件命名(与快捷键 `workspace.explorer.open` 不同,不冲突)。 */
+const FILES_COMMAND_ID = 'workspace.explorer.files'
 const C = (k: string): string => styles[k] ?? k
 
 // ---------- 国际化(跟随 DSH 界面语言) ----------
@@ -147,6 +153,30 @@ interface ShortcutCommandLike {
   modals?: string[]
   resolve: (context: { target: Element | null }) => { status: 'handled'; run: () => void } | { status: 'blocked'; reason: string }
 }
+/**
+ * `ctx.commandUi` 的结构子集(平台 0.2.2-rc.5 的客户端命令贡献项):
+ * 贡献项按 `name` 自动进入 `/` 菜单,`available` 是每轮候选合成的能力过滤,
+ * action 型裸调用只运行客户端回调(不提交消息)。
+ */
+interface CommandUiLike {
+  register(contribution: {
+    name: string
+    label?: () => string
+    description?: () => string
+    available(session: { sessionId: string }): boolean
+    ui: { kind: 'action'; run(session: { sessionId: string }): void }
+  }): () => void
+}
+/** 会话输入面(平台 `SessionInput.notify`):命令被拒绝时的本地化提示通道。 */
+interface SessionInputNoticeLike {
+  notify(level: 'info' | 'error', text: string): void
+}
+interface ConversationInputLike {
+  input: { for(scope: unknown): SessionInputNoticeLike | undefined }
+}
+interface SessionScopesLike {
+  scope(id: string): unknown
+}
 let sidebarRightSvc: SidebarRightLike | null = null
 /** 平台菜单服务(ctx.contextMenus):行内省略号按钮与键盘共用同一份贡献。 */
 let contextMenusSvc: ContextMenusLike | null = null
@@ -219,6 +249,29 @@ interface PreviewData {
   startLine: number
   content: string
   hasMore: boolean
+}
+/** 预览面板状态(预览 / 编辑 / 保存后的 diff 回看共用一份)。 */
+interface PreviewState {
+  entry: WsEntry
+  loading: boolean
+  data: PreviewData | null
+  error: string | null
+  page: number
+  mode: 'preview' | 'edit'
+  editContent: string
+  /** 进入编辑模式时的完整内容:保存后计算 diff 的基准。 */
+  baseContent: string | null
+  dirty: boolean
+  saving: boolean
+  saveError: string | null
+  /** 最近一次保存的 diff;只在同一文件保存成功后存在。 */
+  review: UnifiedDiff | null
+  /** diff 的源文本(仅「显示更多」重算用);新文件时 before 为 null。 */
+  reviewSource: { before: string | null; after: string } | null
+  /** 当前请求的 diff 渲染上限(「显示更多」每次 +DIFF_MAX_LINES)。 */
+  diffLimit: number
+  /** 预览区显示 diff 而不是文件内容(默认在保存有改动后打开)。 */
+  showDiff: boolean
 }
 
 // ---------- 面板配置(默认内存级;DSH 0.1.7+ 存在 settings 域时持久化到 Profile) ----------
@@ -354,6 +407,31 @@ function ChangeCounts(props: { change: ChangedRow }): React.ReactNode {
   )
 }
 
+/** 保存后的 unified diff 只读视图(上下文 / + / - 行;行数已由算法截断)。 */
+function DiffLines({ review, onMore }: { review: UnifiedDiff; onMore?: () => void }): React.ReactNode {
+  return (
+    <div className={C('dshwe-diff')} role="group" aria-label={tr('diff.toggle')}>
+      {review.lines.map((line, index) => line.kind === '@' ? (
+        <div key={index} className={C('dshwe-diff-hunk')}>{line.text}</div>
+      ) : (
+        <div key={index}
+          className={C('dshwe-diff-line') + (line.kind === '+' ? ` ${C('dshwe-diff-add')}` : line.kind === '-' ? ` ${C('dshwe-diff-del')}` : '')}>
+          <span className={C('dshwe-diff-mark')} aria-hidden="true">{line.kind}</span>
+          <span className={C('dshwe-diff-text')}>{line.text}</span>
+        </div>
+      ))}
+      {review.truncated ? (
+        <div className={C('dshwe-diff-note')}>
+          <span>{tr('diff.truncated', { n: review.omitted })}</span>
+          {onMore === undefined ? null : (
+            <button type="button" className={C('dshwe-prevbtn')} onClick={onMore}>{tr('render.more')}</button>
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function iconFor(entry: WsEntry, open: boolean): React.ReactNode {
   if (entry.type === 'directory') return <FolderSvg open={open} />
   const meta = FILE_META[extOf(entry.name)] ?? DEFAULT_META
@@ -370,6 +448,35 @@ const subscribeOpen = (fn: (v: boolean) => void): (() => void) => { openListener
 const toggleDrawer = (): void => { setOpen(!getOpen()) }
 // 关闭弹窗
 const closeDrawer = (): void => { setOpen(false) }
+/**
+ * 右侧栏是否有可作用的会话面(快捷键 `workspace.explorer.open` 与 `/files`
+ * 共用同一判据):原生 tab 形态下问平台 `sidebarRight.commandTarget`;
+ * 旧版 DSH / 未注册原生 tab 时没有这个约束(入口退回浮层,始终可用)。
+ * @param element - 命令输入目标(快捷键传入事件元素;斜杠命令传 null = 当前屏会话)。
+ */
+const hasSidebarSessionSurface = (element: Element | null = null): boolean => {
+  if (!useNativeTab() || typeof sidebarRightSvc?.commandTarget !== 'function') return true
+  try {
+    return sidebarRightSvc.commandTarget(element) !== undefined
+  } catch {
+    return false
+  }
+}
+/**
+ * 在指定会话的 composer 上显示一条本地化提示(平台 `SessionInput.notify`)。
+ * 会话已关闭 / conversation 服务缺失时静默跳过,命令本身不因此抛错。
+ */
+const notifyCommandUnavailable = (sessionId: string, text: string): void => {
+  try {
+    const sessions = svc<SessionScopesLike>('sessions')
+    const conversation = svc<ConversationInputLike>('conversation')
+    const actx = sessions?.scope(sessionId)
+    if (actx === undefined || conversation === null) return
+    conversation.input.for(actx)?.notify('error', text)
+  } catch {
+    // 会话面已回收:没有可展示的位置,静默降级
+  }
+}
 /**
  * 入口:原生 tab 可用时打开右侧栏的「工作区文件」tab(获得停靠/浮出/全屏/分栏),
  * 旧版 DSH 没有该能力时退回浮层面板。
@@ -659,7 +766,7 @@ function Panel(props: {
     return initial
   })
   const [filter, setFilter] = useState(persisted?.filter ?? '')
-  const [preview, setPreview] = useState<{ entry: WsEntry; loading: boolean; data: PreviewData | null; error: string | null; page: number; mode: 'preview' | 'edit'; editContent: string; dirty: boolean; saving: boolean; saveError: string | null } | null>(null)
+  const [preview, setPreview] = useState<PreviewState | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [selAnchor, setSelAnchor] = useState<string | null>(null)
   const [tab, setTab] = useState<'files' | 'settings'>(persisted?.tab ?? 'files')
@@ -935,8 +1042,13 @@ function Panel(props: {
       entry, loading: true, data: null, error: null, page,
       mode: keepMode && prev?.entry.rel === entry.rel ? prev.mode : 'preview',
       editContent: keepMode && prev?.entry.rel === entry.rel ? prev.editContent : '',
+      baseContent: keepMode && prev?.entry.rel === entry.rel ? prev.baseContent : null,
       dirty: keepMode && prev?.entry.rel === entry.rel ? prev.dirty : false,
       saving: false, saveError: null,
+      review: keepMode && prev?.entry.rel === entry.rel ? prev.review : null,
+      reviewSource: keepMode && prev?.entry.rel === entry.rel ? prev.reviewSource : null,
+      diffLimit: keepMode && prev?.entry.rel === entry.rel ? prev.diffLimit : DIFF_MAX_LINES,
+      showDiff: keepMode && prev?.entry.rel === entry.rel ? prev.showDiff : false,
     }))
     let res: PreviewData | null = null
     let failure: PlatformFailure | null = null
@@ -965,8 +1077,13 @@ function Panel(props: {
         entry, loading: false, data: page0, error: null, page,
         mode: prev?.entry.rel === entry.rel ? prev.mode : 'preview',
         editContent: prev?.entry.rel === entry.rel ? prev.editContent : '',
+        baseContent: prev?.entry.rel === entry.rel ? prev.baseContent : null,
         dirty: prev?.entry.rel === entry.rel ? prev.dirty : false,
         saving: false, saveError: null,
+        review: prev?.entry.rel === entry.rel ? prev.review : null,
+        reviewSource: prev?.entry.rel === entry.rel ? prev.reviewSource : null,
+        diffLimit: prev?.entry.rel === entry.rel ? prev.diffLimit : DIFF_MAX_LINES,
+        showDiff: prev?.entry.rel === entry.rel ? prev.showDiff : false,
       }))
       return
     }
@@ -975,8 +1092,13 @@ function Panel(props: {
       entry, loading: false, data: null, error: message, page,
       mode: prev?.entry.rel === entry.rel ? prev.mode : 'preview',
       editContent: prev?.entry.rel === entry.rel ? prev.editContent : '',
+      baseContent: prev?.entry.rel === entry.rel ? prev.baseContent : null,
       dirty: prev?.entry.rel === entry.rel ? prev.dirty : false,
       saving: false, saveError: null,
+      review: prev?.entry.rel === entry.rel ? prev.review : null,
+      reviewSource: prev?.entry.rel === entry.rel ? prev.reviewSource : null,
+      diffLimit: prev?.entry.rel === entry.rel ? prev.diffLimit : DIFF_MAX_LINES,
+      showDiff: prev?.entry.rel === entry.rel ? prev.showDiff : false,
     }))
   }, [root, c.peekLines, sessionId, effectiveCwd])
   /**
@@ -1048,7 +1170,10 @@ function Panel(props: {
       }
       fullContent = whole
     }
-    setPreview((prev) => prev ? { ...prev, mode: 'edit', editContent: fullContent, dirty: false, saveError: null } : prev)
+    setPreview((prev) => prev ? {
+      ...prev, mode: 'edit', editContent: fullContent, baseContent: fullContent,
+      dirty: false, saveError: null, review: null, reviewSource: null, diffLimit: DIFF_MAX_LINES, showDiff: false,
+    } : prev)
   }
   const updateEditContent = (content: string): void => {
     setPreview((prev) => prev ? { ...prev, editContent: content, dirty: true } : prev)
@@ -1072,11 +1197,21 @@ function Panel(props: {
         }
         return
       }
-      // 保存成功:更新 entry.size,切回预览模式
+      // 保存成功:算 diff(保存前内容 vs 保存后内容),切回预览模式并回看改动。
+      // 新文件(没有保存前内容)只显示 +N;无改动时不显示标记,也不自动打开 diff。
+      const saved = preview.editContent
+      const review = unifiedDiff(preview.baseContent, saved)
+      const stat = formatChangeStat(review)
       setPreview((prev) => prev ? {
         ...prev, saving: false, saveError: null, dirty: false, mode: 'preview',
         entry: { ...prev.entry, size: res.size },
+        baseContent: null,
+        review,
+        reviewSource: { before: preview.baseContent, after: saved },
+        diffLimit: DIFF_MAX_LINES,
+        showDiff: stat !== '',
       } : prev)
+      showFlash(stat === '' ? tr('edit.save.ok') : `${tr('edit.save.ok')} ${stat}`)
       // 刷新文件树(反映可能的大小变化)
       if (root) void loadDir(root, '')
     } catch (err) {
@@ -1085,10 +1220,30 @@ function Panel(props: {
   }
   const discardEdit = (): void => {
     if (preview?.dirty && !window.confirm(tr('edit.confirm.discard'))) return
-    setPreview((prev) => prev ? { ...prev, mode: 'preview', editContent: '', dirty: false, saveError: null } : prev)
+    setPreview((prev) => prev ? {
+      ...prev, mode: 'preview', editContent: '', baseContent: null, dirty: false, saveError: null,
+      review: null, reviewSource: null, diffLimit: DIFF_MAX_LINES, showDiff: false,
+    } : prev)
   }
   const cancelEdit = (): void => {
-    setPreview((prev) => prev ? { ...prev, mode: 'preview', editContent: '', dirty: false, saveError: null } : prev)
+    setPreview((prev) => prev ? {
+      ...prev, mode: 'preview', editContent: '', baseContent: null, dirty: false, saveError: null,
+      review: null, reviewSource: null, diffLimit: DIFF_MAX_LINES, showDiff: false,
+    } : prev)
+  }
+  /**
+   * diff 被渲染上限截断时展开下一段(每次 +DIFF_MAX_LINES 行)。
+   * 用保存时留存的源文本重算,保证与首次渲染同源同算法。
+   */
+  const showMoreDiff = (): void => {
+    setPreview((prev) => {
+      if (prev === null || prev.reviewSource === null) return prev
+      const diffLimit = prev.diffLimit + DIFF_MAX_LINES
+      return {
+        ...prev, diffLimit,
+        review: unifiedDiff(prev.reviewSource.before, prev.reviewSource.after, { maxLines: diffLimit }),
+      }
+    })
   }
 
   // ---------- 0.15 项 3:图片/PDF 拖拽 → 真附件;其余仍拖 @引用 ----------
@@ -1721,6 +1876,9 @@ function Panel(props: {
     if (d?.lineCount != null && d.lineCount > 0) metaBits.push(tr('preview.lines', { n: d.lineCount }))
     if (!isEdit && (preview.page > 0 || d?.hasMore === true)) metaBits.push(tr('preview.page', { n: preview.page + 1 }))
     if (isEdit && preview.dirty) metaBits.push(tr('edit.dirty'))
+    // 保存后的紧凑增删标记(+N −M);无改动时为空,不占位
+    const reviewStat = preview.review === null ? '' : formatChangeStat(preview.review)
+    const reviewTitle = preview.review === null ? '' : tr('diff.stat', { added: preview.review.added, deleted: preview.review.deleted })
 
     let contentArea: React.ReactNode
     if (preview.loading) {
@@ -1735,6 +1893,9 @@ function Panel(props: {
           onChange={(e) => updateEditContent(e.target.value)}
           spellCheck={false} />
       )
+    } else if (preview.showDiff && preview.review !== null && reviewStat !== '') {
+      // diff 回看:替换正文显示,不改变预览分页/编辑状态(关掉开关即回到文件内容)
+      contentArea = <DiffLines review={preview.review} onMore={preview.review.truncated ? showMoreDiff : undefined} />
     } else {
       contentArea = <pre className={C('dshwe-preview-pre')}>{d?.content ?? ''}</pre>
     }
@@ -1744,6 +1905,9 @@ function Panel(props: {
         <div className={C('dshwe-preview-head')}>
           <div className={C('dshwe-preview-name')}>{preview.entry.name}</div>
           <div className={C('dshwe-preview-meta')}>{metaBits.join(' · ')}</div>
+          {reviewStat !== ''
+            ? <span className={C('dshwe-diffstat')} title={reviewTitle} aria-label={reviewTitle}>{reviewStat}</span>
+            : null}
           {isEdit ? (
             <>
               {preview.saving ? <span className={C('dshwe-edit-saving')}>{tr('edit.saving')}</span> : null}
@@ -1758,6 +1922,16 @@ function Panel(props: {
             <>
               <button type="button" className={C('dshwe-pager-btn')} disabled={preview.page === 0 || preview.loading} onClick={previewPrev} title={tr('preview.prev')} aria-label={tr('preview.prev')}>‹</button>
               <button type="button" className={C('dshwe-pager-btn')} disabled={d?.hasMore !== true || preview.loading} onClick={previewNext} title={tr('preview.next')} aria-label={tr('preview.next')}>›</button>
+              {reviewStat !== '' ? (
+                <button type="button"
+                  className={C('dshwe-prevbtn') + (preview.showDiff ? ` ${C('dshwe-prevbtn-on')}` : '')}
+                  aria-pressed={preview.showDiff}
+                  aria-label={preview.showDiff ? tr('diff.hide') : tr('diff.show')}
+                  title={preview.showDiff ? tr('diff.hide') : tr('diff.show')}
+                  onClick={() => setPreview((prev) => prev ? { ...prev, showDiff: !prev.showDiff } : prev)}>
+                  {tr('diff.toggle')}
+                </button>
+              ) : null}
               {canEdit ? <button type="button" className={C('dshwe-prevbtn')} onClick={() => void enterEditMode()}>{tr('edit')}</button> : null}
               <button type="button" className={C('dshwe-icobtn')} onClick={() => setPreview(null)} title={tr('close.preview')} aria-label={tr('close.preview')}>
                 <svg viewBox="0 0 16 16" width={13} height={13} aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
@@ -2410,10 +2584,8 @@ function applyImpl(ctx: CtxLike): void {
         modals: [],
         resolve: ({ target }) => {
           // 原生 tab 形态:没有会话面就没有可打开的位置,给出本地化拒绝原因
-          if (useNativeTab() && typeof sidebarRightSvc?.commandTarget === 'function') {
-            if (sidebarRightSvc.commandTarget(target) === undefined) {
-              return { status: 'blocked', reason: tr('shortcut.noSession') }
-            }
+          if (!hasSidebarSessionSurface(target)) {
+            return { status: 'blocked', reason: tr('shortcut.noSession') }
           }
           return { status: 'handled', run: () => { openPanel() } }
         },
@@ -2421,6 +2593,42 @@ function applyImpl(ctx: CtxLike): void {
     })
   } catch {
     // 组合未挂载 ui-shortcuts:仅少了快捷键,入口按钮仍在
+  }
+
+  // ---------- `/files` 客户端斜杠命令:打开「工作区文件」tab ----------
+  // 平台 `ctx.commandUi` 的贡献项由 ui-commands 的 '/' source 在每轮候选合成时
+  // 合并进 `/` 菜单(service.ts candidates()),**不需要**再注册菜单行;
+  // 裸调用是 action 型:消费触发词后只运行客户端回调、不提交消息。
+  // 命令面未挂载时只少一个命令,插件其余部分照常工作。
+  try {
+    ctx.inject(['commandUi'], (scope) => {
+      const commandUi = (scope as unknown as { commandUi?: CommandUiLike }).commandUi
+      if (commandUi === undefined) return
+      console.info('[dsh-workspace-explorer] client command registered:', FILES_COMMAND_ID, `(/${FILES_COMMAND_NAME})`)
+      return commandUi.register({
+        name: FILES_COMMAND_NAME,
+        label: () => tr('command.files.label'),
+        description: () => tr('command.files.description'),
+        // 贡献项的 available 只有 boolean、没有 reason 载荷(平台 ui-commands
+        // 的 src/client/contract.ts:111、service.ts:237 只按 true/false 过滤候选),所以
+        // 「可用性」不在这里过滤:行保持可调用,由 run() 用与快捷键同一判据
+        // (hasSidebarSessionSurface)判定,并通过 SessionInput.notify 给出本地化原因。
+        // 这样手输 `/files` 也不会在不可用时被当成普通消息发出去。
+        available: () => true,
+        ui: {
+          kind: 'action',
+          run: (session) => {
+            if (!hasSidebarSessionSurface()) {
+              notifyCommandUnavailable(session.sessionId, tr('command.files.noSession'))
+              return
+            }
+            openPanel()
+          },
+        },
+      })
+    })
+  } catch {
+    // 组合未挂载 ui-commands:仅少了 /files,快捷键与入口按钮仍在
   }
 
   // ---------- 行右键菜单:注册到平台 ctx.contextMenus(0.2.2+) ----------
