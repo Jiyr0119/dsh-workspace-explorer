@@ -21,7 +21,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 
 ![dsh-workspace-explorer demo](demo/preview.gif)
 
-*Demo GIF (recorded at v0.5.1): the **“Workspace Files” pill entry**, multi-select batch insert, folder drag → compact tree text, paginated preview, and the settings tab. The v0.6.0 split-view preview and file editing are shown in the screenshots below.*
+*Demo GIF (recorded at v0.5.1). The UI has since moved onto the platform: preview is DSH's native document preview, editing is a modal with version-conflict detection and an inline diff.*
 
 <details>
 <summary><b>Screenshots</b> · 截图</summary>
@@ -30,7 +30,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 
 ![File tree](assets/screenshots/tree.png)
 
-![Split-view preview](assets/screenshots/preview.png)
+![Preview](assets/screenshots/preview.png)
 
 ![Edit mode](assets/screenshots/edit.png)
 
@@ -41,7 +41,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 ## Features
 
 - 📂 **Animated popup** — a **“Workspace Files” capsule button** (feature name + folder icon, same style as the native **Session log** download button) sits in the session header and opens a floating panel with a spring-like fade/scale-in animation; the popup is measured live to sit **between the session header and the composer** (the chat area's right side), so it never covers the input box
-- 🗂 **Top tab bar** — click at the top of the panel to switch between Files and Settings; the Settings page tunes behavior live (hide noise dirs, show sizes, reference format, preview lines, panel width) and mirrors into DSH Settings → Workspace Explorer
+- 🗂 **Top tab bar** — switch between Files and Settings; the Settings page tunes behavior live (hide noise dirs, show sizes, reference format, panel width) and mirrors into DSH Settings → Workspace Explorer
 - 🗂 **Lazy-loading tree** — directories load on demand; noise dirs (`node_modules`, `.git`, `dist`, `__pycache__`, …) are hidden automatically
 - 🎨 **File-type icons** — filled, color-coded document badges per extension (TS / JS / Python / JSON / Markdown / image / config / shell, …); amber folders that brighten when expanded
 - 🖱 **Click to insert** — click a file row to append a `[file: relative-path]` reference to the composer; after sending, the model resolves it with its `read` tool
@@ -49,9 +49,8 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - 🖱 **Multi-select & batch insert** — Shift / ⌘ click to select multiple rows, then insert all of them at once (files → references, folders → tree listings)
 - 🌓 **Theme-aware** — built entirely on DSH's `--dsw-alias-*` design tokens; adapts to light/dark with a native dialog look (16px radius, lv3 shadow)
 - 🔍 **Search & filter** — filter files by name across loaded directories (flat result list with a match count)
-- 👁 **Paginated preview** — preview any text file with prev/next line paging (total lines & current page shown); insert the reference, or paste the full content for small files (≤ 32 KB)
-- ✏️ **Split view preview** — click the 👁 icon before any file to open a 340px left-side preview panel; the file tree stays visible on the right for easy navigation
-- 📝 **File editing** — click "Edit" in the preview panel to enter textarea mode; save writes directly to disk with change detection (warns if the file was modified externally)
+- 👁 **Platform-native preview** — clicking a row opens DSH's own document preview (markdown, HTML, images, PDF, Office, Excel, incremental paging, `:line` jump); the plugin no longer renders its own viewer
+- ✏️ **Editing with conflict detection** — an accessible modal (opened from the row menu or the preview header) saves with `expectedVersion` + `expectedSize`, refuses to overwrite a file changed outside, and shows `+N −M` plus a unified diff after saving
 - 🗂 **Native right-sidebar tab** — the explorer docks as a first-class DSH right-sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; the header pill opens it via `ctx.sidebarRight.openTab(kind)`
 - 🖱 **Platform context menu** — row actions (insert reference / insert content / open at line / copy path) are contributed to DSH's shared `file` and `directory` menus, so they also appear in file menus opened by other plugins, with the platform's focus, keyboard and dismissal behaviour
 - 🔄 **Live refresh** — expanded directories and the open preview follow `workspaceFiles.changes`, so external edits show up without pressing refresh

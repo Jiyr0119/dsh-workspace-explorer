@@ -9,7 +9,7 @@
  * 本模块把它包成面板需要的最小面:
  * - 只做结构适配,不 import 任何运行时模块(类型全部 `import type`,构建期擦除);
  * - 所有调用都不抛错:失败以 `{ ok: false, error }` 返回,调用方按失败展示;
- * - 纯映射函数(`childRel` / `toPlatformEntries` / `pageOf` / `joinPages`)
+ * - 纯映射函数(`childRel` / `toPlatformEntries` / `joinPages`)
  *   单独导出,便于单元测试。
  *
  * 0.14 起写入(``write``)与内容搜索(``contentSearch``)也走 Remote:它们是
@@ -75,17 +75,6 @@ export interface PlatformEntry {
   path: string
   rel: string
   size: number | null
-}
-
-/** 一页文本读的结果(面板 `PeekResult` 的结构子集)。 */
-export interface PlatformPage {
-  ok: true
-  binary: false
-  size: number | null
-  lineCount: number | null
-  startLine: number
-  content: string
-  hasMore: boolean
 }
 
 /** 平台面不可用 / 调用失败时的统一失败值:码用于分支,信息用于展示。 */
@@ -185,21 +174,6 @@ export function toPlatformEntries(
   return entries.sort(compareEntries)
 }
 
-/** 把平台文本页映射为面板预览结果;`offset` 是 1 起算的行号。 */
-export function pageOf(text: WorkspaceFileText): PlatformPage {
-  const startLine = Number.isFinite(text.offset) ? Math.max(1, Math.trunc(text.offset)) - 1 : 0
-  const size = typeof text.bytes === 'number' ? text.bytes : null
-  return {
-    ok: true,
-    binary: false,
-    size,
-    lineCount: null,
-    startLine,
-    content: text.text,
-    hasMore: text.eof !== true,
-  }
-}
-
 /** UTF-8 字节数(浏览器与 Node 都有 TextEncoder)。 */
 export function utf8Bytes(text: string): number {
   return typeof TextEncoder === 'undefined' ? text.length : new TextEncoder().encode(text).length
@@ -254,75 +228,115 @@ export async function remoteList(
   }
 }
 
-/** 读一页文本(`offset` 为面板内的 0 起算行偏移)。 */
-export async function remotePage(
-  sessionId: string,
-  absPath: string,
-  offset: number,
-  limit: number,
-  signal?: AbortSignal,
-): Promise<PlatformPage | PlatformFailure> {
-  const current = face
-  if (current === null) return { ok: false, code: 'no-remote', error: 'no-remote' }
-  try {
-    const result = await current.read(
-      sessionId,
-      absPath,
-      { offset: Math.max(0, Math.trunc(offset)) + 1, limit: Math.max(1, Math.trunc(limit)) },
-      signal,
-    )
-    if (!result.ok) return failureOf(result.error, 'read-failed')
-    return pageOf(result.value)
-  } catch (err) {
-    const message = String((err as Error)?.message ?? err)
-    return { ok: false, code: 'local-error', error: message }
-  }
+/** 整文件文本读的客户端成功值。 */
+export interface WholeTextResult {
+  ok: true
+  /** 全文文本(页与页之间用 `\n` 连接;文件本身以换行结尾时保留这个终止符)。 */
+  text: string
+  /** 平台新鲜度标记(同一文件所有页必须一致;空串表示平台未提供)。 */
+  version: string
+  /** 完整文件字节数(平台报告时);`null` 表示未知。 */
+  size: number | null
 }
+
+/** 跨页读时文件版本发生变化(读到的不是同一份内容)。 */
+export const WHOLE_TEXT_CHANGED_CODE = 'workspace-file/changed'
 
 /**
  * 读整个文件(逐页),受 `maxBytes` 预算约束。
  *
+ * 平台分页语义(DSH 0.2.2,`WorkspaceFileText`):`offset` 是 1 起算的行号,
+ * `limit` 省略时由 Host 用配置的 `maxLines` 当页大小(请求更大的 `limit` 会被
+ * 拒绝),`lines` 是本页行数、`eof` 表示本页是否包含最后一行。因此这里**不再
+ * 传人为的 `limit`**,只按 `offset` 前进,并如实使用 `lines` / `eof` / `version`。
+ *
+ * 精确性:页的 `text` 只把行用 `\n` 连起来、**不带末尾终止符**,而 `bytes` 是
+ * 完整文件大小。因此「全文 UTF-8 字节数比 `bytes` 少 1」恰好表示文件以换行
+ * 结尾(CRLF 的 `\r` 属于行内容,不受影响);编辑保存必须还原这一字节,否则
+ * 保存一次就会静默改掉文件末尾。大小信息缺失时保持平台返回的文本不变。
+ *
  * 失败必须带码返回,不能折叠成 null:调用方要靠码区分「平台面不可用」与
  * 「平台拒绝(超限/非文本/取消)」——后者绝不能拿半份内容当全文。
- * @returns 全文文本,或结构化失败。
+ * @returns 全文文本 + 版本/大小,或结构化失败。
  */
 export async function remoteWholeText(
   sessionId: string,
   absPath: string,
   maxBytes: number,
   signal?: AbortSignal,
-): Promise<{ ok: true; text: string } | PlatformFailure> {
+): Promise<WholeTextResult | PlatformFailure> {
   const current = face
   if (current === null) return { ok: false, code: 'no-remote', error: 'no-remote' }
   const pages: WorkspaceFileText[] = []
   let offset = 1
-  for (let guard = 0; guard < 64; guard++) {
+  let version = ''
+  let size: number | null = null
+  for (;;) {
     if (signal?.aborted === true) return { ok: false, code: 'gateway/cancelled', error: 'cancelled' }
     let result: RemoteResultLike<WorkspaceFileText>
     try {
-      result = await current.read(sessionId, absPath, { offset, limit: 2000 }, signal)
+      // 不传 limit:让 Host 用它的 maxLines(更大的 limit 会被拒绝,更小的会白读更多页)
+      result = await current.read(sessionId, absPath, { offset }, signal)
     } catch (err) {
       const message = String((err as Error)?.message ?? err)
       return { ok: false, code: 'local-error', error: message }
     }
     if (!result.ok) return failureOf(result.error, 'read-failed')
     const page = result.value
+    if (typeof page.version === 'string' && page.version !== '') {
+      if (version === '') version = page.version
+      else if (version !== page.version) {
+        // 页与页之间文件被改写:拼出来的不是任何一份完整内容,必须拒绝
+        return { ok: false, code: WHOLE_TEXT_CHANGED_CODE, error: 'file changed while reading' }
+      }
+    }
+    if (typeof page.bytes === 'number') size = page.bytes
     pages.push(page)
     // 平台已经告诉我们整文件更大:直接判超限,不读到一半就返回
     if (typeof page.bytes === 'number' && page.bytes > maxBytes) {
       return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
     }
-    if (page.eof === true || page.lines <= 0) break
+    // 每页至少一行、每行至少让全文预算增长 1 字节:页数超过预算就不可能还在预算内
+    if (pages.length > maxBytes + 1) {
+      return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
+    }
+    if (page.eof === true) break
+    // 未到 EOF 但本页没有行:无法按 offset 前进(平台异常/空页),不能当全文
+    if (!(page.lines > 0)) return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
     offset += Math.max(1, page.lines)
   }
-  const last = pages[pages.length - 1]
-  if (last === undefined || last.eof !== true) {
-    // 页数保护耗尽仍未到 EOF:按超限处理,避免把半份内容当全文
-    return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
+  const joined = joinPages(pages, maxBytes)
+  if (joined === null) return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
+  // 还原文件末尾的换行终止符(平台页文本不携带它;`bytes` 是完整文件大小)
+  const text = size === null ? joined : exactTextFor(joined, size, maxBytes)
+  if (text === null) {
+    return { ok: false, code: WHOLE_TEXT_CHANGED_CODE, error: 'page text does not match the file size' }
   }
-  const text = joinPages(pages, maxBytes)
-  if (text === null) return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
-  return { ok: true, text }
+  return { ok: true, text, version, size }
+}
+
+/**
+ * 用平台报告的完整文件大小还原被解码层丢掉的字节。
+ *
+ * 平台的 `TextDecoder('utf-8')` 默认会吞掉文件开头的 UTF-8 BOM(3 字节),页文本
+ * 也不携带末尾终止符(1 字节)。因此 `bytes - utf8(joined)` 只可能是 0/1
+ * (无 BOM)或 3/4(有 BOM);编辑保存必须把这两种字节都还回去,否则保存一次
+ * 就静默改掉文件开头/结尾。其它差值说明读到的是半份内容,不能当全文。
+ * @param joined - 各页文本按 `\n` 连接后的结果。
+ * @param size - 平台报告的完整文件字节数。
+ * @param maxBytes - 全文预算。
+ * @returns 还原后的全文;大小与文本不一致(平台语义之外)时为 null。
+ */
+function exactTextFor(joined: string, size: number, maxBytes: number): string | null {
+  const bytes = utf8Bytes(joined)
+  const delta = size - bytes
+  const withBom = (text: string): string | null =>
+    utf8Bytes(text) <= maxBytes ? text : null
+  if (delta === 0) return joined
+  if (delta === 1) return withBom(`${joined}\n`)
+  if (delta === 3) return withBom(`\uFEFF${joined}`)
+  if (delta === 4) return withBom(`\uFEFF${joined}\n`)
+  return null
 }
 
 /**
@@ -473,6 +487,8 @@ export interface ExplorerWriteRequest {
   content: string
   /** 打开文件时的大小;与磁盘不一致时 Host 拒绝保存。 */
   expectedSize?: number
+  /** 打开文件时的平台新鲜度标记;与磁盘不一致时 Host 拒绝保存(优先于 expectedSize)。 */
+  expectedVersion?: string
   /** 当前 Session id:Host 用它把该 Session 的 cwd 加入允许根目录。 */
   sessionId?: string
 }
@@ -630,6 +646,9 @@ const WRITE_REQUEST_CODEC = strictCodec<ExplorerWriteRequest>(
       ...optionalFiniteNumber(raw.expectedSize, 'write.request.expectedSize') === undefined
         ? {}
         : { expectedSize: raw.expectedSize as number },
+      ...raw.expectedVersion === undefined
+        ? {}
+        : { expectedVersion: asString(raw.expectedVersion, 'write.request.expectedVersion') },
       ...raw.sessionId === undefined ? {} : { sessionId: asString(raw.sessionId, 'write.request.sessionId') },
     }
   },

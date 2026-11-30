@@ -12,20 +12,19 @@ import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigge
 import styles from './panel.module.css'
 import { basename, extOf, fmtSize } from './format'
 import {
-  EXPLORER_CONTRIBUTION, currentFileDragFace, explorerHostFace, isNotTextCode, normalizeRoot,
-  remoteChangesSummary, remoteContentSearch, remoteList, remotePage, remoteReadBytes, remoteSearchNames, remoteWatch,
-  remoteWholeText, remoteWrite, setExplorerFace, setFileDragFace, setWorkspaceFilesFace, workspaceFilesFace,
+  EXPLORER_CONTRIBUTION, currentFileDragFace, explorerHostFace, normalizeRoot,
+  remoteChangesSummary, remoteContentSearch, remoteList, remoteReadBytes, remoteSearchNames, remoteWatch,
+  remoteWholeText, setExplorerFace, setFileDragFace, setWorkspaceFilesFace, workspaceFilesFace,
 } from './platform'
+import { EditorHost, INSERT_MAX_BYTES, onFileSaved, openEditor } from './editor'
 import { loadPanelState, savePanelState } from './panel-state'
 import type { PanelStateSnapshot } from './panel-state'
 import { attachMediaType, mentionFor } from './mention'
 import type { MentionContext } from './mention'
 import { changedRows, latestChangesAnnouncement } from './changes'
 import type { ChangedRow, SessionEventEntryLike } from './changes'
-import { DIFF_MAX_LINES, formatChangeStat, unifiedDiff } from './diff'
-import type { UnifiedDiff } from './diff'
 import type {
-  ExplorerChangesPayload, ExplorerRemoteLike, FileDragFace, PlatformFailure, PreparedFileDrag, SearchHit,
+  ExplorerChangesPayload, ExplorerRemoteLike, FileDragFace, PreparedFileDrag, SearchHit,
   WorkspaceFilesFace,
 } from './platform'
 
@@ -240,40 +239,6 @@ interface WsEntry {
 }
 /** 按名搜索的一条结果(平台按名搜索 / @ 触发源共用)。 */
 interface NamedFile { rel: string; name: string; type: 'directory' | 'file'; path: string }
-/** 预览一页的渲染数据(平台面;0.14 起没有旧路由通道的等价物)。 */
-interface PreviewData {
-  ok: true
-  binary: boolean
-  size?: number
-  lineCount: number | null
-  startLine: number
-  content: string
-  hasMore: boolean
-}
-/** 预览面板状态(预览 / 编辑 / 保存后的 diff 回看共用一份)。 */
-interface PreviewState {
-  entry: WsEntry
-  loading: boolean
-  data: PreviewData | null
-  error: string | null
-  page: number
-  mode: 'preview' | 'edit'
-  editContent: string
-  /** 进入编辑模式时的完整内容:保存后计算 diff 的基准。 */
-  baseContent: string | null
-  dirty: boolean
-  saving: boolean
-  saveError: string | null
-  /** 最近一次保存的 diff;只在同一文件保存成功后存在。 */
-  review: UnifiedDiff | null
-  /** diff 的源文本(仅「显示更多」重算用);新文件时 before 为 null。 */
-  reviewSource: { before: string | null; after: string } | null
-  /** 当前请求的 diff 渲染上限(「显示更多」每次 +DIFF_MAX_LINES)。 */
-  diffLimit: number
-  /** 预览区显示 diff 而不是文件内容(默认在保存有改动后打开)。 */
-  showDiff: boolean
-}
-
 // ---------- 面板配置(默认内存级;DSH 0.1.7+ 存在 settings 域时持久化到 Profile) ----------
 // 持久化机制:Host 入口导出 Config(字段 .volatile()),DSH settings 域把它投影为可热编辑表单;
 // 浏览器侧经 configForms.get(entryId) 读写同一份值(写入落在 Profile 组合配置里,重启后保留)。
@@ -283,11 +248,11 @@ interface WsCfg {
   hideNoise: boolean
   showSize: boolean
   refStyle: 'relative' | 'absolute'
-  peekLines: number
   width: number
 }
-const CFG_DEFAULTS: WsCfg = { hideNoise: true, showSize: true, refStyle: 'relative', peekLines: 60, width: 384 }
-const CFG_FIELDS = ['hideNoise', 'showSize', 'refStyle', 'peekLines', 'width'] as const
+// 0.17 起预览交给平台文档预览:预览行数(peekLines)不再存在。
+const CFG_DEFAULTS: WsCfg = { hideNoise: true, showSize: true, refStyle: 'relative', width: 384 }
+const CFG_FIELDS = ['hideNoise', 'showSize', 'refStyle', 'width'] as const
 /** 设置命名空间 = 组合补丁里的 entry id(cordis.patch.yml → workspace-explorer)。 */
 const SETTINGS_NS = 'workspace-explorer'
 /** 备用命名空间:不同安装路径下 entry id 可能不同,按序探测。 */
@@ -322,7 +287,6 @@ function sanitizeCfg(raw: unknown): Partial<WsCfg> {
   if (typeof v.hideNoise === 'boolean') out.hideNoise = v.hideNoise
   if (typeof v.showSize === 'boolean') out.showSize = v.showSize
   if (v.refStyle === 'relative' || v.refStyle === 'absolute') out.refStyle = v.refStyle
-  if (typeof v.peekLines === 'number' && Number.isFinite(v.peekLines)) out.peekLines = Math.min(500, Math.max(10, Math.floor(v.peekLines)))
   if (typeof v.width === 'number' && Number.isFinite(v.width)) out.width = Math.min(640, Math.max(240, Math.floor(v.width)))
   return out
 }
@@ -404,31 +368,6 @@ function ChangeCounts(props: { change: ChangedRow }): React.ReactNode {
       <span className={C('dshwe-changes-added')}>{tr('changes.added', { n: change.added })}</span>
       <span className={C('dshwe-changes-deleted')}>{tr('changes.deleted', { n: change.deleted })}</span>
     </>
-  )
-}
-
-/** 保存后的 unified diff 只读视图(上下文 / + / - 行;行数已由算法截断)。 */
-function DiffLines({ review, onMore }: { review: UnifiedDiff; onMore?: () => void }): React.ReactNode {
-  return (
-    <div className={C('dshwe-diff')} role="group" aria-label={tr('diff.toggle')}>
-      {review.lines.map((line, index) => line.kind === '@' ? (
-        <div key={index} className={C('dshwe-diff-hunk')}>{line.text}</div>
-      ) : (
-        <div key={index}
-          className={C('dshwe-diff-line') + (line.kind === '+' ? ` ${C('dshwe-diff-add')}` : line.kind === '-' ? ` ${C('dshwe-diff-del')}` : '')}>
-          <span className={C('dshwe-diff-mark')} aria-hidden="true">{line.kind}</span>
-          <span className={C('dshwe-diff-text')}>{line.text}</span>
-        </div>
-      ))}
-      {review.truncated ? (
-        <div className={C('dshwe-diff-note')}>
-          <span>{tr('diff.truncated', { n: review.omitted })}</span>
-          {onMore === undefined ? null : (
-            <button type="button" className={C('dshwe-prevbtn')} onClick={onMore}>{tr('render.more')}</button>
-          )}
-        </div>
-      ) : null}
-    </div>
   )
 }
 
@@ -608,13 +547,120 @@ function refTextFor(path: string, kind: 'file' | 'directory'): string {
 }
 
 /**
- * 右键菜单里的「插入内容」:读整个文件(平台面,预算内必须证明是全文)。
+ * 右键菜单 / 预览头部共用的「插入内容」:读整个文件(平台面,预算内必须证明是全文)。
  */
 async function readWholeForMenu(sessionId: string, path: string, maxBytes: number): Promise<string> {
   if (workspaceFilesFace() === null) throw new Error('no-remote')
   const result = await remoteWholeText(sessionId, path, maxBytes)
   if (!result.ok) throw new Error(result.error)
   return result.text
+}
+
+/**
+ * 所有「打开文件」入口的唯一落点:平台的 `sidebarRight.openResource`(原生文档预览)。
+ *
+ * 0.17 起本插件不再自绘预览/分页:行点击、键盘激活、`:line` 行号与右键菜单
+ * 全部走这里,由平台按资源地址选择文本/Markdown/图片/PDF/Office 等渲染器。
+ * @param sessionId - 目标 Session(资源地址里带 Session 身份)。
+ * @param path - 文件绝对路径。
+ * @param line - 可选跳转行号(内容搜索命中)。
+ * @returns 是否已把打开请求交给平台(右侧栏不可用/调用失败时为 false)。
+ */
+function openInPlatformPreview(sessionId: string, path: string, line?: number): boolean {
+  if (sidebarRightSvc === null) return false
+  try {
+    sidebarRightSvc.openResource(
+      fileAddressFor(sessionId, path),
+      line === undefined ? undefined : { params: { line } },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 编辑器可用的候选写根:面板根(若面板挂载)/ 该 Session 的 cwd / 当前会话 cwd。
+ * Host `write` 只允许这些根之下的路径,编辑器据此把绝对路径换算成 `{root, rel}`。
+ */
+function writeRootCandidates(sessionId?: string): string[] {
+  const roots: string[] = []
+  const push = (value: string | null | undefined): void => {
+    if (typeof value !== 'string') return
+    const trimmed = value.trim()
+    if (trimmed === '' || roots.includes(trimmed)) return
+    roots.push(trimmed)
+  }
+  push(activeWorkspaceRoot)
+  if (sessionId !== undefined && sessionId !== '') push(sessionsList?.getSnapshot()?.byId?.[sessionId]?.cwd)
+  push(activeCwd)
+  push(sessionsCwdRoot)
+  return roots
+}
+
+/** 预览头部动作的运行时 props:list slot(`sidebar.right.tab.document.actions`)的 owner + session 标准值。 */
+interface DocumentActionsProps {
+  /** 预览中的文件真实绝对路径(owner 提供)。 */
+  absolutePath?: string
+  /** 该预览 tab 所属 Session(session 作用域标准 prop)。 */
+  sessionId?: string
+}
+
+/**
+ * 平台文档预览头部的两个动作(0.17 项 C):
+ * - 插入内容:整文件读取后经输入桥插入 composer(平台不提供);
+ * - 编辑:打开本插件自己的编辑对话框(平台没有编辑/保存路径)。
+ *
+ * 通过 `ctx.slots.inject('sidebar.right.tab.document.actions', ...)` 注册,只有在
+ * 平台声明该 list slot 时才出现;session 作用域保证拿到 `sessionId`,owner 给出
+ * `absolutePath`(平台已解析符号链接的真实 Host 路径)。
+ */
+export function DocumentActions(props: DocumentActionsProps): React.ReactNode {
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current) }, [])
+  const flash = (text: string): void => {
+    setStatus(text)
+    if (timer.current !== null) clearTimeout(timer.current)
+    timer.current = setTimeout(() => setStatus(''), 2600)
+  }
+  const absolutePath = props.absolutePath
+  if (typeof absolutePath !== 'string' || absolutePath === '') return null
+  const sessionId = props.sessionId ?? readCurrentSessionId?.()
+  /** 插入内容:平台文档预览只负责显示,插入仍走本插件的输入桥。 */
+  const insertContent = async (): Promise<void> => {
+    if (busy) return
+    if (sessionId === undefined) { flash(tr('preview.noSession')); return }
+    setBusy(true)
+    try {
+      const text = await readWholeForMenu(sessionId, absolutePath, INSERT_MAX_BYTES)
+      const bridge = getBridge()
+      if (bridge === null) { flash(tr('menu.insertFail')); return }
+      bridge.insert(text)
+    } catch {
+      flash(tr('menu.insertContentFail'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  /** 编辑:交给全局 EditorHost(平台没有编辑/保存能力)。 */
+  const edit = (): void => {
+    if (sessionId === undefined) { flash(tr('preview.noSession')); return }
+    openEditor({ sessionId, absolutePath, roots: writeRootCandidates(sessionId) })
+  }
+  return (
+    <div className={C('dshwe-docactions')} role="group" aria-label={tr('editor.actions')}>
+      {status !== '' ? <span className={C('dshwe-docactions-status')} role="status">{status}</span> : null}
+      <button type="button" className={C('dshwe-prevbtn')} disabled={busy}
+        title={tr('btn.content.tip')} onClick={() => void insertContent()}>
+        {tr('btn.content')}
+      </button>
+      <button type="button" className={C('dshwe-prevbtn')} title={tr('edit')} onClick={edit}>
+        {tr('edit')}
+      </button>
+    </div>
+  )
 }
 
 // ---------- 会话头部工具区按钮(与 session log 同排:功能名称 + 图标胶囊) ----------
@@ -692,11 +738,6 @@ function SettingsView() {
     { value: 'relative', label: tr('settings.refStyle.rel') },
     { value: 'absolute', label: tr('settings.refStyle.abs') },
   ]
-  const lineOpts = [
-    { value: '30', label: '30' },
-    { value: '60', label: '60' },
-    { value: '120', label: '120' },
-  ]
   return (
     <div className={C('dshwe-set')}>
       <div className={C('dshwe-star-section')}>
@@ -715,7 +756,6 @@ function SettingsView() {
       <SwitchRow label={tr('settings.hideNoise')} caption={tr('settings.hideNoise.desc')} checked={c.hideNoise} onChange={(v) => setCfg({ hideNoise: v })} />
       <SwitchRow label={tr('settings.showSize')} checked={c.showSize} onChange={(v) => setCfg({ showSize: v })} />
       <SelectRow label={tr('settings.refStyle')} value={c.refStyle} options={refOpts} onChange={(v) => setCfg({ refStyle: v as 'relative' | 'absolute' })} />
-      <SelectRow label={tr('settings.peekLines')} value={String(c.peekLines)} options={lineOpts} onChange={(v) => setCfg({ peekLines: Number(v) })} />
       <SelectRow label={tr('settings.width')} value={String(c.width)} options={widthOpts} onChange={(v) => setCfg({ width: Number(v) })} />
       <div className={C('dshwe-setfoot')}>
         <button type="button" className={C('dshwe-prevbtn')} onClick={resetCfg}>{tr('settings.restore')}</button>
@@ -726,7 +766,7 @@ function SettingsView() {
 }
 
 // ---------- 右侧面板(顶部 Tab:文件 / 设置) ----------
-function Panel(props: {
+export function Panel(props: {
   useWorkspaces: (selector: (s: unknown) => unknown) => unknown
   useSessions: (selector: (s: unknown) => unknown) => unknown
   onDraggingChange: (v: 'file' | 'dir' | 'attach' | null) => void
@@ -766,7 +806,8 @@ function Panel(props: {
     return initial
   })
   const [filter, setFilter] = useState(persisted?.filter ?? '')
-  const [preview, setPreview] = useState<PreviewState | null>(null)
+  /** 最近一次在平台预览里打开的文件(绝对路径):只用于行高亮,不提供任何渲染。 */
+  const [openedPath, setOpenedPath] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [selAnchor, setSelAnchor] = useState<string | null>(null)
   const [tab, setTab] = useState<'files' | 'settings'>(persisted?.tab ?? 'files')
@@ -800,14 +841,11 @@ function Panel(props: {
       showFlash(tr('preview.unavailable'))
       return
     }
-    try {
-      sidebarRightSvc.openResource(
-        fileAddressFor(target, entry.path),
-        line === undefined ? undefined : { params: { line } },
-      )
-    } catch (err) {
-      showFlash(tr('preview.fail') + String((err as Error)?.message ?? err))
+    if (!openInPlatformPreview(target, entry.path, line)) {
+      showFlash(tr('preview.fail'))
+      return
     }
+    setOpenedPath(entry.path)
   }
 
   // DSH 0.2.0 的 WorkspaceSnapshot 已无 recentWorkspaceId(0.1.5 在 workspaces 服务上),
@@ -862,7 +900,7 @@ function Panel(props: {
     setFocusedKey(null)
     setRenderCap(MAX_RENDER_ROWS)
     if (!restoring) setExpanded({})
-    setPreview(null); setSelected(new Set()); setSelAnchor(null)
+    setOpenedPath(null); setSelected(new Set()); setSelAnchor(null)
     void loadDir(root, '')
     if (restoring) {
       // 恢复时最多补读前 50 个展开目录:持久化允许到 400 项,一次性打 400 个请求不合适
@@ -913,6 +951,14 @@ function Panel(props: {
     void loadDir(root, '')
     Object.keys(expanded).forEach((rel) => { if (rel !== '') void loadDir(root, rel) })
   }
+  // 编辑对话框保存成功后刷新大小/目录(只处理落在当前根下的事件)
+  useEffect(() => onFileSaved((info) => {
+    if (root === null) return
+    if (info.root !== root && normalizeRoot(info.root) !== normalizeRoot(root)) return
+    refresh()
+    // refresh 依赖当前展开项;这里只订阅保存事件,展开变化会重新订阅
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [root, loadDir, expanded])
 
   // ---------- 0.15 项 4:本轮改动(平台 workspace/changes 事件 + 摘要) ----------
   // 事件来自 Session 事件窗口(`sessions.binding(id).eventSource`),摘要经本插件的
@@ -1034,217 +1080,6 @@ function Panel(props: {
   /** 生成规范 `@引用` 文本(目录带 / 后缀;含空白路径自动加引号)。 */
   const refAt = (entry: WsEntry): string => mentionFor(mentionContext(), { path: entry.path, rel: entry.rel, kind: entry.type })
   const insertMarker = (entry: WsEntry): void => { getBridge()?.insert(refAt(entry)) }
-
-  // 分页预览:按行加载第 page 页(每页 c.peekLines 行)
-  const loadPreviewPage = useCallback(async (entry: WsEntry, page: number, keepMode = false): Promise<void> => {
-    const offset = page * c.peekLines
-    setPreview((prev) => ({
-      entry, loading: true, data: null, error: null, page,
-      mode: keepMode && prev?.entry.rel === entry.rel ? prev.mode : 'preview',
-      editContent: keepMode && prev?.entry.rel === entry.rel ? prev.editContent : '',
-      baseContent: keepMode && prev?.entry.rel === entry.rel ? prev.baseContent : null,
-      dirty: keepMode && prev?.entry.rel === entry.rel ? prev.dirty : false,
-      saving: false, saveError: null,
-      review: keepMode && prev?.entry.rel === entry.rel ? prev.review : null,
-      reviewSource: keepMode && prev?.entry.rel === entry.rel ? prev.reviewSource : null,
-      diffLimit: keepMode && prev?.entry.rel === entry.rel ? prev.diffLimit : DIFF_MAX_LINES,
-      showDiff: keepMode && prev?.entry.rel === entry.rel ? prev.showDiff : false,
-    }))
-    let res: PreviewData | null = null
-    let failure: PlatformFailure | null = null
-    // 平台面是唯一通道:按行窗口读,超出部分由 eof 判断;非文本 → 按二进制展示。
-    const scope = platformScope(root, sessionId, effectiveCwd)
-    if (scope === null) {
-      failure = { ok: false, code: 'no-remote', error: 'no-remote' }
-    } else {
-      const remote = await remotePage(scope.sessionId, entry.path, offset, c.peekLines)
-      if (remote.ok) {
-        res = {
-          ok: true, binary: false, size: remote.size ?? undefined,
-          lineCount: remote.lineCount, startLine: remote.startLine,
-          content: remote.content, hasMore: remote.hasMore,
-        }
-      } else if (isNotTextCode(remote.code)) {
-        res = { ok: true, binary: true, size: undefined, lineCount: null, startLine: offset, content: '', hasMore: false }
-      } else {
-        // 业务拒绝(权限/超限/非普通文件)如实展示,不绕过平台策略。
-        failure = remote
-      }
-    }
-    if (res !== null) {
-      const page0 = res
-      setPreview((prev) => ({
-        entry, loading: false, data: page0, error: null, page,
-        mode: prev?.entry.rel === entry.rel ? prev.mode : 'preview',
-        editContent: prev?.entry.rel === entry.rel ? prev.editContent : '',
-        baseContent: prev?.entry.rel === entry.rel ? prev.baseContent : null,
-        dirty: prev?.entry.rel === entry.rel ? prev.dirty : false,
-        saving: false, saveError: null,
-        review: prev?.entry.rel === entry.rel ? prev.review : null,
-        reviewSource: prev?.entry.rel === entry.rel ? prev.reviewSource : null,
-        diffLimit: prev?.entry.rel === entry.rel ? prev.diffLimit : DIFF_MAX_LINES,
-        showDiff: prev?.entry.rel === entry.rel ? prev.showDiff : false,
-      }))
-      return
-    }
-    const message = failure === null ? 'unknown' : failure.error
-    setPreview((prev) => ({
-      entry, loading: false, data: null, error: message, page,
-      mode: prev?.entry.rel === entry.rel ? prev.mode : 'preview',
-      editContent: prev?.entry.rel === entry.rel ? prev.editContent : '',
-      baseContent: prev?.entry.rel === entry.rel ? prev.baseContent : null,
-      dirty: prev?.entry.rel === entry.rel ? prev.dirty : false,
-      saving: false, saveError: null,
-      review: prev?.entry.rel === entry.rel ? prev.review : null,
-      reviewSource: prev?.entry.rel === entry.rel ? prev.reviewSource : null,
-      diffLimit: prev?.entry.rel === entry.rel ? prev.diffLimit : DIFF_MAX_LINES,
-      showDiff: prev?.entry.rel === entry.rel ? prev.showDiff : false,
-    }))
-  }, [root, c.peekLines, sessionId, effectiveCwd])
-  /**
-   * 读整文件文本(「插入内容」与编辑模式共用),受 `maxBytes` 预算约束。
-   * 平台面按页累积;超预算/非文本/取消一律返回 null,绝不拿一页当全文。
-   */
-  const readWholeText = useCallback(async (entry: WsEntry, maxBytes: number): Promise<string | null> => {
-    const scope = platformScope(root, sessionId, effectiveCwd)
-    if (scope === null) return null
-    const remote = await remoteWholeText(scope.sessionId, entry.path, maxBytes)
-    return remote.ok ? remote.text : null
-  }, [root, sessionId, effectiveCwd])
-  const openPreview = (entry: WsEntry): void => { void loadPreviewPage(entry, 0) }
-  const previewPrev = (): void => { if (preview && preview.page > 0 && !preview.loading) void loadPreviewPage(preview.entry, preview.page - 1) }
-  const previewNext = (): void => { if (preview && preview.data?.hasMore && !preview.loading) void loadPreviewPage(preview.entry, preview.page + 1) }
-
-  // ---------- C1 预览实时刷新:平台文件变化流 ----------
-  // 预览中的文件被外部改动时自动重读当前页;编辑态且已修改时不打扰用户。
-  useEffect(() => {
-    const scope = platformScope(root)
-    const entry = preview?.entry ?? null
-    const page = preview?.page ?? 0
-    const editing = preview?.mode === 'edit' && preview.dirty === true
-    if (scope === null || entry === null || editing) return
-    const ctl = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | null = null
-    void (async () => {
-      for await (const frame of remoteWatch(scope.sessionId, entry.path, ctl.signal)) {
-        if (ctl.signal.aborted) return
-        if (frame !== 'change') continue
-        if (timer !== null) clearTimeout(timer)
-        timer = setTimeout(() => {
-          timer = null
-          if (!ctl.signal.aborted) void loadPreviewPage(entry, page, true)
-        }, 300)
-      }
-    })()
-    return () => {
-      ctl.abort()
-      if (timer !== null) clearTimeout(timer)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, preview?.entry.path, preview?.page, preview?.mode, preview?.dirty, loadPreviewPage])
-  // 「插入内容」:小文件(≤32KB)整文件取回
-  const insertContent = async (): Promise<void> => {
-    if (!preview || preview.loading || preview.error || !preview.data || root === null) return
-    const d = preview.data
-    if (d.binary || (d.size ?? 0) > 32768) return
-    const content = await readWholeText(preview.entry, 32 * 1024)
-    if (content === null) return
-    const b = getBridge()
-    if (b) b.insert(content)
-  }
-
-  // ---------- 编辑模式 ----------
-  const enterEditMode = async (): Promise<void> => {
-    if (!preview || preview.loading || preview.error || !preview.data || root === null) return
-    // 加载完整文件内容用于编辑
-    const d = preview.data
-    let fullContent = d.content ?? ''
-    if (d.binary || (d.size ?? 0) > 4 * 1024 * 1024) return // 超大文件不编辑
-    const needsWhole = (d.lineCount != null && d.lineCount > c.peekLines) || (d.lineCount == null && d.hasMore === true)
-    if (needsWhole) {
-      // 内容不完整 → 读全文;平台面拒绝时必须提示,否则「点了编辑没反应」
-      const whole = await readWholeText(preview.entry, 4 * 1024 * 1024)
-      if (whole === null) {
-        showFlash(tr('edit.too.large'))
-        return
-      }
-      fullContent = whole
-    }
-    setPreview((prev) => prev ? {
-      ...prev, mode: 'edit', editContent: fullContent, baseContent: fullContent,
-      dirty: false, saveError: null, review: null, reviewSource: null, diffLimit: DIFF_MAX_LINES, showDiff: false,
-    } : prev)
-  }
-  const updateEditContent = (content: string): void => {
-    setPreview((prev) => prev ? { ...prev, editContent: content, dirty: true } : prev)
-  }
-  const saveFile = async (): Promise<void> => {
-    if (!preview || !root || preview.mode !== 'edit') return
-    setPreview((prev) => prev ? { ...prev, saving: true, saveError: null } : prev)
-    try {
-      const res = await remoteWrite({
-        root,
-        rel: preview.entry.rel,
-        content: preview.editContent,
-        ...preview.entry.size === null ? {} : { expectedSize: preview.entry.size },
-        ...sessionId === null || sessionId === undefined ? {} : { sessionId },
-      })
-      if (!res.ok) {
-        if (res.code === 'workspace-explorer/file-changed') {
-          setPreview((prev) => prev ? { ...prev, saving: false, saveError: tr('edit.save.fail') + tr('edit.save.changed') } : prev)
-        } else {
-          setPreview((prev) => prev ? { ...prev, saving: false, saveError: tr('edit.save.fail') + res.error } : prev)
-        }
-        return
-      }
-      // 保存成功:算 diff(保存前内容 vs 保存后内容),切回预览模式并回看改动。
-      // 新文件(没有保存前内容)只显示 +N;无改动时不显示标记,也不自动打开 diff。
-      const saved = preview.editContent
-      const review = unifiedDiff(preview.baseContent, saved)
-      const stat = formatChangeStat(review)
-      setPreview((prev) => prev ? {
-        ...prev, saving: false, saveError: null, dirty: false, mode: 'preview',
-        entry: { ...prev.entry, size: res.size },
-        baseContent: null,
-        review,
-        reviewSource: { before: preview.baseContent, after: saved },
-        diffLimit: DIFF_MAX_LINES,
-        showDiff: stat !== '',
-      } : prev)
-      showFlash(stat === '' ? tr('edit.save.ok') : `${tr('edit.save.ok')} ${stat}`)
-      // 刷新文件树(反映可能的大小变化)
-      if (root) void loadDir(root, '')
-    } catch (err) {
-      setPreview((prev) => prev ? { ...prev, saving: false, saveError: tr('edit.save.fail') + String((err as Error)?.message ?? err) } : prev)
-    }
-  }
-  const discardEdit = (): void => {
-    if (preview?.dirty && !window.confirm(tr('edit.confirm.discard'))) return
-    setPreview((prev) => prev ? {
-      ...prev, mode: 'preview', editContent: '', baseContent: null, dirty: false, saveError: null,
-      review: null, reviewSource: null, diffLimit: DIFF_MAX_LINES, showDiff: false,
-    } : prev)
-  }
-  const cancelEdit = (): void => {
-    setPreview((prev) => prev ? {
-      ...prev, mode: 'preview', editContent: '', baseContent: null, dirty: false, saveError: null,
-      review: null, reviewSource: null, diffLimit: DIFF_MAX_LINES, showDiff: false,
-    } : prev)
-  }
-  /**
-   * diff 被渲染上限截断时展开下一段(每次 +DIFF_MAX_LINES 行)。
-   * 用保存时留存的源文本重算,保证与首次渲染同源同算法。
-   */
-  const showMoreDiff = (): void => {
-    setPreview((prev) => {
-      if (prev === null || prev.reviewSource === null) return prev
-      const diffLimit = prev.diffLimit + DIFF_MAX_LINES
-      return {
-        ...prev, diffLimit,
-        review: unifiedDiff(prev.reviewSource.before, prev.reviewSource.after, { maxLines: diffLimit }),
-      }
-    })
-  }
 
   // ---------- 0.15 项 3:图片/PDF 拖拽 → 真附件;其余仍拖 @引用 ----------
   // `fileDrag.actions.prepare()` 是异步的,而 `dragstart` 里必须同步写入
@@ -1493,7 +1328,8 @@ function Panel(props: {
     } else if (isDir) {
       toggle(entry.rel)
     } else {
-      insertMarker(entry)
+      // 点击(非拖拽激活)= 平台文档预览;插入引用仍走拖拽 / 行尾按钮 / 右键菜单
+      openInSidebarAt(entry)
     }
   }
   // 批量插入所选:文件 → 引用;目录 → 目录树文本
@@ -1566,11 +1402,12 @@ function Panel(props: {
   const rowKeyDown = (entry: WsEntry): ((ev: React.KeyboardEvent) => void) => (ev) => {
     if (ev.key === 'Enter' || ev.key === ' ') {
       ev.preventDefault()
+      // 非拖拽激活 = 平台文档预览(0.17):不再有自绘预览/分页
       if (entry.type === 'directory') toggle(entry.rel)
-      else insertMarker(entry)
+      else openInSidebarAt(entry)
     } else if (ev.key === 'p' && entry.type !== 'directory') {
       ev.preventDefault()
-      void openPreview(entry)
+      openInSidebarAt(entry)
     }
   }
 
@@ -1670,7 +1507,8 @@ function Panel(props: {
     const isDir = entry.type === 'directory'
     const navKey = extra?.navKey ?? entry.rel
     const isSel = selected.has(entry.rel)
-    const isPreviewActive = preview?.entry.rel === entry.rel
+    // 只记录「最近一次交给平台预览的文件」用于行高亮;渲染完全由平台文档预览负责
+    const isPreviewActive = openedPath === entry.path
     return (
       <div key={navKey} role="treeitem" {...rowTrigger(entry, navKey)}
         aria-level={depth + 1}
@@ -1689,14 +1527,15 @@ function Panel(props: {
         onClick={(ev) => onRowClick(ev, entry)}>
         <span className={C('dshwe-chev-slot')} aria-hidden="true">{isDir ? <ChevronSvg open={isExp} /> : null}</span>
         {!isDir ? (
-          // 预览按钮对键盘用户隐藏(等价操作:P 键 / 右键菜单),避免 treeitem 内出现嵌套可聚焦控件
+          // 行尾「插入引用」按钮对键盘用户隐藏(等价操作:右键菜单 / 多选插入 / 拖拽),
+          // 避免 treeitem 内出现嵌套可聚焦控件(ARIA tree 的 roving tabindex 不被破坏)
           <span role="presentation" aria-hidden="true"
-            className={C('dshwe-preview-btn') + (isPreviewActive ? ` ${C('dshwe-preview-btn-on')}` : '')}
-            title={tr('edit.preview.tip')}
+            className={C('dshwe-preview-btn')}
+            title={tr('insert.tip')}
             onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
-            onClick={(e) => { e.stopPropagation(); void openPreview(entry) }}>
+            onClick={(e) => { e.stopPropagation(); insertMarker(entry) }}>
             <svg viewBox="0 0 16 16" width={15} height={15} aria-hidden="true">
-              <path d="M1.5 8s2.6-4.5 6.5-4.5S14.5 8 14.5 8 11.9 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinejoin="round" />
+              <path d="M2.5 8h7M6.5 4.5L10 8l-3.5 3.5M12.5 3v10" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </span>
         ) : null}
@@ -1763,7 +1602,7 @@ function Panel(props: {
         draggable
         onDragStart={(ev) => onDragStart(ev, entry)}
         onDragEnd={onDragFinish}
-        onClick={() => insertMarker(entry)}>
+        onClick={() => openInSidebarAt(entry, hit.line)}>
         <span className={C('dshwe-chev-slot')} aria-hidden="true" />
         {iconFor(entry, false)}
         <span className={C('dshwe-name')}>{hit.name}</span>
@@ -1865,92 +1704,6 @@ function Panel(props: {
   const uniqOptions = options.filter((o) => (seen.has(o.value) ? false : (seen.add(o.value), true)))
   const rootLabel = root ? basename(root) : ''
 
-  let pv: React.ReactNode = null
-  if (preview) {
-    const d = preview.data
-    const isEdit = preview.mode === 'edit'
-    const canInline = !preview.loading && !preview.error && !!d && !d.binary && (d.size ?? 0) <= 32768
-    const canEdit = !preview.loading && !preview.error && !!d && !d.binary && (d.size ?? 0) <= 4 * 1024 * 1024
-    const metaBits: string[] = []
-    if (preview.entry.size != null) metaBits.push(fmtSize(preview.entry.size))
-    if (d?.lineCount != null && d.lineCount > 0) metaBits.push(tr('preview.lines', { n: d.lineCount }))
-    if (!isEdit && (preview.page > 0 || d?.hasMore === true)) metaBits.push(tr('preview.page', { n: preview.page + 1 }))
-    if (isEdit && preview.dirty) metaBits.push(tr('edit.dirty'))
-    // 保存后的紧凑增删标记(+N −M);无改动时为空,不占位
-    const reviewStat = preview.review === null ? '' : formatChangeStat(preview.review)
-    const reviewTitle = preview.review === null ? '' : tr('diff.stat', { added: preview.review.added, deleted: preview.review.deleted })
-
-    let contentArea: React.ReactNode
-    if (preview.loading) {
-      contentArea = <div className={C('dshwe-note')}><span className={C('dshwe-spin')} />{tr('read')}</div>
-    } else if (preview.error) {
-      contentArea = <div className={C('dshwe-note dshwe-note-err')}>{tr('read.fail')}{preview.error}</div>
-    } else if (d?.binary) {
-      contentArea = <div className={C('dshwe-note')}>{tr('binary')}</div>
-    } else if (isEdit) {
-      contentArea = (
-        <textarea className={C('dshwe-editor')} value={preview.editContent}
-          onChange={(e) => updateEditContent(e.target.value)}
-          spellCheck={false} />
-      )
-    } else if (preview.showDiff && preview.review !== null && reviewStat !== '') {
-      // diff 回看:替换正文显示,不改变预览分页/编辑状态(关掉开关即回到文件内容)
-      contentArea = <DiffLines review={preview.review} onMore={preview.review.truncated ? showMoreDiff : undefined} />
-    } else {
-      contentArea = <pre className={C('dshwe-preview-pre')}>{d?.content ?? ''}</pre>
-    }
-
-    pv = (
-      <div className={C('dshwe-preview-panel')}>
-        <div className={C('dshwe-preview-head')}>
-          <div className={C('dshwe-preview-name')}>{preview.entry.name}</div>
-          <div className={C('dshwe-preview-meta')}>{metaBits.join(' · ')}</div>
-          {reviewStat !== ''
-            ? <span className={C('dshwe-diffstat')} title={reviewTitle} aria-label={reviewTitle}>{reviewStat}</span>
-            : null}
-          {isEdit ? (
-            <>
-              {preview.saving ? <span className={C('dshwe-edit-saving')}>{tr('edit.saving')}</span> : null}
-              {preview.saveError ? <span className={C('dshwe-edit-saveerr')}>{preview.saveError}</span> : null}
-              <button type="button" className={C('dshwe-prevbtn')} onClick={() => void saveFile()} disabled={preview.saving || !preview.dirty}>{tr('edit.save')}</button>
-              <button type="button" className={C('dshwe-prevbtn')} onClick={discardEdit}>{tr('edit.discard')}</button>
-              <button type="button" className={C('dshwe-prevbtn')} style={{ width: 28, padding: 0 }} onClick={cancelEdit} title={tr('edit.cancel')} aria-label={tr('edit.cancel')}>
-                <svg viewBox="0 0 16 16" width={13} height={13} aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
-              </button>
-            </>
-          ) : (
-            <>
-              <button type="button" className={C('dshwe-pager-btn')} disabled={preview.page === 0 || preview.loading} onClick={previewPrev} title={tr('preview.prev')} aria-label={tr('preview.prev')}>‹</button>
-              <button type="button" className={C('dshwe-pager-btn')} disabled={d?.hasMore !== true || preview.loading} onClick={previewNext} title={tr('preview.next')} aria-label={tr('preview.next')}>›</button>
-              {reviewStat !== '' ? (
-                <button type="button"
-                  className={C('dshwe-prevbtn') + (preview.showDiff ? ` ${C('dshwe-prevbtn-on')}` : '')}
-                  aria-pressed={preview.showDiff}
-                  aria-label={preview.showDiff ? tr('diff.hide') : tr('diff.show')}
-                  title={preview.showDiff ? tr('diff.hide') : tr('diff.show')}
-                  onClick={() => setPreview((prev) => prev ? { ...prev, showDiff: !prev.showDiff } : prev)}>
-                  {tr('diff.toggle')}
-                </button>
-              ) : null}
-              {canEdit ? <button type="button" className={C('dshwe-prevbtn')} onClick={() => void enterEditMode()}>{tr('edit')}</button> : null}
-              <button type="button" className={C('dshwe-icobtn')} onClick={() => setPreview(null)} title={tr('close.preview')} aria-label={tr('close.preview')}>
-                <svg viewBox="0 0 16 16" width={13} height={13} aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
-              </button>
-            </>
-          )}
-        </div>
-        {contentArea}
-        {!isEdit ? (
-          <div className={C('dshwe-preview-actions')}>
-            <button type="button" className={C('dshwe-prevbtn')} onClick={() => insertMarker(preview.entry)}>{tr('btn.ref')}</button>
-            <button type="button" className={C('dshwe-prevbtn')} disabled={!canInline}
-              title={canInline ? tr('btn.content.tip') : tr('btn.content.no')} onClick={() => void insertContent()}>{tr('btn.content')}</button>
-          </div>
-        ) : null}
-      </div>
-    )
-  }
-
   const filesBody = (
     <>
       <div className={C('dshwe-selrow')}>
@@ -1996,11 +1749,8 @@ function Panel(props: {
       data-window-drag-exclude={variant === 'tab' ? undefined : 'true'}
       ref={(el) => {
         if (variant === 'tab') return
-        // 通知 popup 更新宽度:preview 打开时撑宽,关闭时缩回
-        if (el?.parentElement) {
-          const expanded = !!pv
-          el.parentElement.style.width = expanded ? `calc(var(--dshwe-base-w, 384px) + 340px)` : `var(--dshwe-base-w, 384px)`
-        }
+        // 浮层形态的宽度固定为设置值(平台预览在独立 tab 里打开,不再需要撑宽)
+        if (el?.parentElement) el.parentElement.style.width = 'var(--dshwe-base-w, 384px)'
       }}>
       <div className={C('dshwe-head')}>
         <span className={C('dshwe-head-ico')}>
@@ -2030,7 +1780,6 @@ function Panel(props: {
       </div>
       {tab === 'files' ? (
         <div className={C('dshwe-body')}>
-          {pv ? <div className={C('dshwe-preview-slot')}>{pv}</div> : null}
           <div className={C('dshwe-tree-col')}>{filesBody}</div>
         </div>
       ) : <div className={C('dshwe-tabbody')}><SettingsView /></div>}
@@ -2078,7 +1827,7 @@ interface TabBodyProps {
  * 原生 tab 形态的面板正文。
  * 与浮层共用 `Panel` 与拖拽桥;尺寸/关闭由平台侧栏负责,这里只负责内容与投放接管。
  */
-function TabBody(props: TabBodyProps) {
+export function TabBody(props: TabBodyProps) {
   const [dragKind, setDragKind] = useState<'file' | 'dir' | 'attach' | null>(null)
   useDragBridge(setDragKind)
   return (
@@ -2432,7 +2181,7 @@ function applyImpl(ctx: CtxLike): void {
         const rows = mirror.getSnapshot().view?.namespaces
         if (rows === undefined) return
         // 优先按 Config 字段指纹识别命名空间(entry id 随安装方式可能不同)
-        const byFields = rows.find((r) => r.schema?.dict !== undefined && ('hideNoise' in r.schema.dict || 'peekLines' in r.schema.dict))
+        const byFields = rows.find((r) => r.schema?.dict !== undefined && 'hideNoise' in r.schema.dict)
         if (byFields !== undefined) { bind(byFields.ns); return }
         const byId = rows.find((r) => SETTINGS_NS_CANDIDATES.includes(r.ns))
         if (byId !== undefined) bind(byId.ns)
@@ -2661,12 +2410,38 @@ function applyImpl(ctx: CtxLike): void {
             icon: { key: 'wsx.content' },
             failureLabel: tr('menu.insertContentFail'),
             run: async () => {
-              const text = await readWholeForMenu(target.sessionId, target.path, 4 * 1024 * 1024)
+              const text = await readWholeForMenu(target.sessionId, target.path, INSERT_MAX_BYTES)
               const bridge = getBridge()
               if (bridge === null) throw new Error('no-composer')
               bridge.insert(text)
             },
           })
+          // 0.17:编辑是平台没有的能力,由本插件自己的对话框承担
+          actions.push({
+            id: 'edit',
+            label: tr('editor.title'),
+            icon: { key: 'wsx.edit' },
+            failureLabel: tr('edit.save.fail'),
+            run: () => {
+              openEditor({
+                sessionId: target.sessionId,
+                absolutePath: target.path,
+                roots: writeRootCandidates(target.sessionId),
+              })
+            },
+          })
+          if (sidebarRightSvc !== null) {
+            actions.push({
+              id: 'open-preview',
+              label: tr('menu.openPreview'),
+              icon: { key: 'wsx.preview' },
+              run: () => {
+                if (!openInPlatformPreview(target.sessionId, target.path, target.line)) {
+                  throw new Error('preview-unavailable')
+                }
+              },
+            })
+          }
           if (target.line !== undefined && sidebarRightSvc !== null) {
             const line = target.line
             actions.push({
@@ -2674,10 +2449,9 @@ function applyImpl(ctx: CtxLike): void {
               label: tr('row.jump'),
               icon: { key: 'wsx.line' },
               run: () => {
-                sidebarRightSvc?.openResource(
-                  fileAddressFor(target.sessionId, target.path),
-                  { params: { line } },
-                )
+                if (!openInPlatformPreview(target.sessionId, target.path, line)) {
+                  throw new Error('preview-unavailable')
+                }
               },
             })
           }
@@ -2709,6 +2483,8 @@ function applyImpl(ctx: CtxLike): void {
         ['wsx.ref', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M2.5 8h7M6.5 4.5L10 8l-3.5 3.5M12.5 3v10" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" /></svg>],
         ['wsx.content', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M5.8 9h4.4M5.8 11.2h3.2" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" /></svg>],
         ['wsx.line', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M8 2.5v9M5.2 8.9L8 11.7l2.8-2.8M3 14h10" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" /></svg>],
+        ['wsx.preview', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M1.5 8s2.6-4.5 6.5-4.5S14.5 8 14.5 8 11.9 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinejoin="round" /></svg>],
+        ['wsx.edit', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M10.8 2.6l2.6 2.6-7.6 7.6-3.2.6.6-3.2zM9.4 4l2.6 2.6" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" /></svg>],
         ['wsx.copy', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M5.5 5.5h7v8h-7zM3.5 10.5v-8h7" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinejoin="round" /></svg>],
       ]
       for (const [key, Icon] of icons) {
@@ -2948,6 +2724,25 @@ function applyImpl(ctx: CtxLike): void {
       useContextMenu?: UseContextMenuLike
     })} /></SafeBoundary>,
   ))
+  // 0.17 项 B:编辑对话框的全局宿主(预览头部动作与行右键菜单共用同一个模态)
+  slots.inject('shell.overlay', () => slots.register(
+    { name: 'shell.overlay', id: 'workspace-explorer-editor' },
+    () => <SafeBoundary><EditorHost t={(key, vars) => tr(key, vars)} /></SafeBoundary>,
+  ))
+  // 0.17 项 C:平台文档预览头部的「插入内容 / 编辑」。
+  // 该 list slot 是 session 作用域(平台 SlotMap:`contract.ts` 的
+  // `kind: 'list', scope: 'session', owner: { absolutePath }`),session 作用域会
+  // 额外注入标准 prop `sessionId`,owner 给出平台已解析的真实绝对路径
+  // (`TextPreview.tsx` 的 `fileOwner = { absolutePath }`)。平台没有文档预览时
+  // `slots.inject` 的回调不会运行,插件其余部分照常(行右键菜单仍有编辑/插入)。
+  try {
+    slots.inject('sidebar.right.tab.document.actions', () => slots.register(
+      { name: 'sidebar.right.tab.document.actions', id: 'workspace-explorer-document-actions', order: 40 },
+      (props: never) => <SafeBoundary><DocumentActions {...(props as unknown as DocumentActionsProps)} /></SafeBoundary>,
+    ))
+  } catch {
+    // 组合里没有文档预览 owner:头部动作自动缺失
+  }
   slots.inject('conversation.input.dock', () => slots.register(
     { name: 'conversation.input.dock', id: 'workspace-explorer-bridge' },
     (props: never) => <SafeBoundary><DockBridge {...(props as { useInput?: (s: unknown) => unknown; inputActions?: { setDraft(d: string): void } })} /></SafeBoundary>,

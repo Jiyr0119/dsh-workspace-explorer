@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   childRel, currentFileDragFace, EXPLORER_CONTRIBUTION, EXPLORER_NAMESPACE, explorerHostFace, isInsideRoot,
-  isNotTextCode, joinPages, normalizeRoot, NOT_TEXT_CODE, pageOf, remoteChangesSummary, remoteContentSearch,
+  isNotTextCode, joinPages, normalizeRoot, NOT_TEXT_CODE, remoteChangesSummary, remoteContentSearch,
   remoteReadBytes, remoteWrite, setExplorerFace, setFileDragFace, toPlatformEntries,
 } from '../src/client/platform'
 import type { ExplorerFace, ExplorerRemoteLike, FileDragFace } from '../src/client/platform'
@@ -84,22 +84,9 @@ describe('toPlatformEntries', () => {
   })
 })
 
-describe('pageOf / joinPages', () => {
+describe('joinPages', () => {
   const page = (over: Partial<WorkspaceFileText>): WorkspaceFileText => ({
     absolutePath: '/ws/a.ts', version: 'v1', offset: 1, text: 'l1', lines: 1, eof: true, ...over,
-  })
-
-  it('converts the 1-based platform offset into the 0-based panel page', () => {
-    const result = pageOf(page({ offset: 31, bytes: 100 }))
-    expect(result).toMatchObject({ startLine: 30, size: 100, hasMore: false, binary: false })
-  })
-
-  it('reports hasMore when the page is not the last one', () => {
-    expect(pageOf(page({ eof: false })).hasMore).toBe(true)
-  })
-
-  it('never reports a line count the platform does not provide', () => {
-    expect(pageOf(page({})).lineCount).toBeNull()
   })
 
   it('joins pages and refuses to exceed the byte budget', () => {
@@ -129,7 +116,7 @@ describe('failure classification', () => {
 // ---------------------------------------------------------------------------
 // 平台面契约:用假 face 验证调用参数与失败码透传(决定是否回退的关键)
 // ---------------------------------------------------------------------------
-import { remoteList, remotePage, remoteSearchNames, remoteWholeText, setWorkspaceFilesFace } from '../src/client/platform'
+import { remoteList, remoteSearchNames, remoteWholeText, setWorkspaceFilesFace, WHOLE_TEXT_CHANGED_CODE } from '../src/client/platform'
 import type { WorkspaceFilesFace } from '../src/client/platform'
 
 type ReadArgs = { sessionId: string; path: string; range: { offset?: number; limit?: number } }
@@ -179,44 +166,77 @@ const text = (over: Record<string, unknown>): never => ({
 
 afterEach(() => setWorkspaceFilesFace(null))
 
-describe('remotePage contract', () => {
-  it('sends the 1-based offset the Host expects and maps the page back', async () => {
-    const { face, readCalls } = fakeFace({ reads: [text({ offset: 61, text: 'line61', lines: 1, eof: false })] })
-    setWorkspaceFilesFace(face)
-    const page = await remotePage('s1', '/ws/a.ts', 60, 30)
-    expect(readCalls[0]).toEqual({ sessionId: 's1', path: '/ws/a.ts', range: { offset: 61, limit: 30 } })
-    expect(page).toMatchObject({ ok: true, startLine: 60, content: 'line61', hasMore: true })
-  })
-
-  it('passes a not-text failure code through so the panel can show binary', async () => {
-    const { face } = fakeFace({ reads: [{ ok: false, error: { code: 'workspace-file/not-text', message: 'nope' } }] })
-    setWorkspaceFilesFace(face)
-    const page = await remotePage('s1', '/ws/a.bin', 0, 60)
-    expect(page.ok).toBe(false)
-    if (page.ok) throw new Error('unreachable')
-    expect(page.code).toBe(NOT_TEXT_CODE)
-  })
-
-  it('reports no-remote when the face is absent', async () => {
-    const page = await remotePage('s1', '/ws/a.ts', 0, 60)
-    expect(page.ok).toBe(false)
-    if (page.ok) throw new Error('unreachable')
-    expect(page.code).toBe('no-remote')
-  })
-})
-
-describe('remoteWholeText contract', () => {
-  it('pages until eof and joins the text', async () => {
+describe('remoteWholeText contract (platform paging semantics)', () => {
+  it('pages until eof, forwarding only `offset` (the Host owns the page size)', async () => {
     const { face, readCalls } = fakeFace({
       reads: [
-        text({ text: 'a', lines: 1, eof: false, offset: 1 }),
-        text({ text: 'b', lines: 1, eof: true, offset: 2 }),
+        text({ text: 'a', lines: 1, eof: false, offset: 1, version: 'v1', bytes: 3 }),
+        text({ text: 'b', lines: 1, eof: true, offset: 2, version: 'v1', bytes: 3 }),
       ],
     })
     setWorkspaceFilesFace(face)
     const result = await remoteWholeText('s1', '/ws/a.ts', 1024)
-    expect(result).toEqual({ ok: true, text: 'a\nb' })
-    expect(readCalls.map((call) => call.range.offset)).toEqual([1, 2])
+    expect(result).toEqual({ ok: true, text: 'a\nb', version: 'v1', size: 3 })
+    expect(readCalls.map((call) => call.range)).toEqual([{ offset: 1 }, { offset: 2 }])
+  })
+
+  it('honours `lines` to advance and tolerates empty pages inside the file', async () => {
+    const { face, readCalls } = fakeFace({
+      reads: [
+        text({ text: 'a\n', lines: 2, eof: false, offset: 1 }),
+        text({ text: '', lines: 1, eof: true, offset: 3 }),
+      ],
+    })
+    setWorkspaceFilesFace(face)
+    const result = await remoteWholeText('s1', '/ws/a.ts', 1024)
+    expect(result).toMatchObject({ ok: true, text: 'a\n\n' })
+    expect(readCalls.map((call) => call.range.offset)).toEqual([1, 3])
+  })
+
+  it('restores the trailing newline that platform pages do not carry', async () => {
+    const { face } = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 2 })] })
+    setWorkspaceFilesFace(face)
+    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a\n' })
+    // LLM 常见的“文件以换行结尾”在跨页时也要还原:页文本 'a' + 'b' → 'a\nb' + 末尾 '\n'
+    const second = fakeFace({
+      reads: [
+        text({ text: 'a', lines: 1, eof: false, offset: 1, bytes: 4 }),
+        text({ text: 'b', lines: 1, eof: true, offset: 2, bytes: 4 }),
+      ],
+    })
+    setWorkspaceFilesFace(second.face)
+    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a\nb\n' })
+  })
+
+  it('keeps the text as-is when the file has no trailing newline', async () => {
+    const { face } = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 1 })] })
+    setWorkspaceFilesFace(face)
+    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a' })
+  })
+
+  it('restores a file that is only a newline', async () => {
+    const { face } = fakeFace({ reads: [text({ text: '', lines: 1, eof: true, bytes: 1 })] })
+    setWorkspaceFilesFace(face)
+    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\n' })
+  })
+
+  it('restores a UTF-8 BOM stripped by the platform text decoder', async () => {
+    // TextDecoder('utf-8') 默认吞掉 BOM(3 字节);保存时必须还原,否则文件开头被改
+    const noNewline = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 4 })] })
+    setWorkspaceFilesFace(noNewline.face)
+    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\uFEFFa' })
+    const withNewline = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 5 })] })
+    setWorkspaceFilesFace(withNewline.face)
+    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\uFEFFa\n' })
+  })
+
+  it('refuses when page text and the reported file size disagree', async () => {
+    const { face } = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 99 })] })
+    setWorkspaceFilesFace(face)
+    const result = await remoteWholeText('s1', '/ws/a.ts', 1024)
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('unreachable')
+    expect(result.code).toBe(WHOLE_TEXT_CHANGED_CODE)
   })
 
   it('refuses instead of returning a partial file when the platform says it is too large', async () => {
@@ -228,15 +248,27 @@ describe('remoteWholeText contract', () => {
     expect(result.code).toBe('workspace-file/too-large')
   })
 
-  it('refuses when the page budget runs out before eof', async () => {
-    // 每次都报 eof:false 且 lines 很小:64 页后仍未到末尾
-    const reads = Array.from({ length: 64 }, () => text({ text: 'x', lines: 1, eof: false }))
-    const { face } = fakeFace({ reads })
+  it('refuses rather than loop when a page reports no progress', async () => {
+    const { face } = fakeFace({ reads: [text({ text: '', lines: 0, eof: false })] })
     setWorkspaceFilesFace(face)
     const result = await remoteWholeText('s1', '/ws/loop.ts', 4 * 1024 * 1024)
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('workspace-file/too-large')
+  })
+
+  it('refuses when the file changes between pages (version drift)', async () => {
+    const { face } = fakeFace({
+      reads: [
+        text({ text: 'a', lines: 1, eof: false, version: 'v1' }),
+        text({ text: 'b', lines: 1, eof: true, version: 'v2' }),
+      ],
+    })
+    setWorkspaceFilesFace(face)
+    const result = await remoteWholeText('s1', '/ws/a.ts', 1024)
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('unreachable')
+    expect(result.code).toBe(WHOLE_TEXT_CHANGED_CODE)
   })
 
   it('honours an aborted signal', async () => {
@@ -360,6 +392,10 @@ describe('EXPLORER_CONTRIBUTION', () => {
     const [write, search, changes] = EXPLORER_CONTRIBUTION.descriptors
     const writeRequest = write?.parameters[0]?.codec.create()
     expect(writeRequest?.parse({ root: '/ws', rel: 'a.txt', content: 'x' })).toEqual({ root: '/ws', rel: 'a.txt', content: 'x' })
+    // 0.17:expectedVersion 是并发保护的一部分,codec 必须放行
+    expect(writeRequest?.parse({ root: '/ws', rel: 'a.txt', content: 'x', expectedSize: 2, expectedVersion: '2:3' }))
+      .toEqual({ root: '/ws', rel: 'a.txt', content: 'x', expectedSize: 2, expectedVersion: '2:3' })
+    expect(() => writeRequest?.parse({ root: '/ws', rel: 'a.txt', content: 'x', expectedVersion: 2 })).toThrow(/write.request.expectedVersion/)
     expect(() => writeRequest?.parse({ root: '/ws' })).toThrow(/write.request.rel/)
     const searchRequest = search?.parameters[0]?.codec.create()
     expect(searchRequest?.parse({ root: '/ws', query: 'q', ignore: ['node_modules'] }))

@@ -17,8 +17,8 @@ describe('Config(settings 域 schema)', () => {
   it('字段集合与顺序与面板设置一致,且全部标记 volatile', () => {
     // toJSON() 会把子节点折叠成 uid refs 表,这里直接读 schema 实例的 dict。
     const dict = (Config as unknown as { dict?: Record<string, { meta?: Record<string, unknown> }> }).dict
-    expect(Object.keys(dict ?? {})).toEqual(['hideNoise', 'showSize', 'refStyle', 'peekLines', 'width'])
-    for (const field of ['hideNoise', 'showSize', 'refStyle', 'peekLines', 'width']) {
+    expect(Object.keys(dict ?? {})).toEqual(['hideNoise', 'showSize', 'refStyle', 'width'])
+    for (const field of ['hideNoise', 'showSize', 'refStyle', 'width']) {
       expect(dict?.[field]?.meta?.volatile, `${field} must be volatile`).toBe(true)
     }
   })
@@ -29,22 +29,19 @@ describe('Config(settings 域 schema)', () => {
     expect(cfg.hideNoise.get()).toBe(true)
     expect(cfg.showSize.get()).toBe(true)
     expect(cfg.refStyle.get()).toBe('relative')
-    expect(cfg.peekLines.get()).toBe(60)
     expect(cfg.width.get()).toBe(384)
   })
 
   it('合法覆盖生效', () => {
-    const cfg = resolve({ hideNoise: false, showSize: false, refStyle: 'absolute', peekLines: 120, width: 480 })
+    const cfg = resolve({ hideNoise: false, showSize: false, refStyle: 'absolute', width: 480 })
     expect(cfg.hideNoise.get()).toBe(false)
     expect(cfg.showSize.get()).toBe(false)
     expect(cfg.refStyle.get()).toBe('absolute')
-    expect(cfg.peekLines.get()).toBe(120)
     expect(cfg.width.get()).toBe(480)
   })
 
   it('非法取值被拒绝(union 枚举约束)', () => {
     expect(() => resolve({ refStyle: 'bogus' })).toThrow()
-    expect(() => resolve({ peekLines: 9999 })).toThrow()
     expect(() => resolve({ width: 500 })).toThrow()
     expect(() => resolve({ hideNoise: 'yes' })).toThrow()
   })

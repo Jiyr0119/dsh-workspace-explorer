@@ -32,7 +32,6 @@ export const Config = z.object({
   hideNoise: z.boolean().default(true).volatile(),
   showSize: z.boolean().default(true).volatile(),
   refStyle: z.union(['relative', 'absolute']).default('relative').volatile(),
-  peekLines: z.union([30, 60, 120]).default(60).volatile(),
   width: z.union([320, 384, 480]).default(384).volatile(),
 })
 

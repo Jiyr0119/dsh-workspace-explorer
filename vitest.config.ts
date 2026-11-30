@@ -21,10 +21,38 @@ const standardDecorators = {
   },
 }
 
+/**
+ * 两个项目,彼此隔离:
+ * - `node`:现有的纯单元 / 接线测试(test/**\/*.test.ts),环境 node,不变;
+ * - `dom`:新增的 DOM 集成测试(test/dom/**\/*.test.tsx),环境 jsdom,
+ *   用 React Testing Library 渲染真实组件,并加载 jest-dom / DOM shim 的 setup。
+ *
+ * 分开是为了让 265 个既有测试继续跑在 node 里(快、无 DOM),只有新 UI
+ * 门禁付 jsdom 的成本。
+ */
 export default defineConfig({
-  plugins: [standardDecorators],
+  // 注意:`test.projects` 下根级 plugins 不会下发给子项目,装饰器转换必须
+  // 在每个项目里各注册一次(见下),否则 node 项目导入 src/host 会语法错误。
   test: {
-    environment: 'node',
-    include: ['test/**/*.test.ts'],
+    projects: [
+      {
+        plugins: [standardDecorators],
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['test/**/*.test.ts'],
+          exclude: ['test/dom/**'],
+        },
+      },
+      {
+        plugins: [standardDecorators],
+        test: {
+          name: 'dom',
+          environment: 'jsdom',
+          include: ['test/dom/**/*.test.tsx'],
+          setupFiles: ['./test/dom/setup.ts'],
+        },
+      },
+    ],
   },
 })

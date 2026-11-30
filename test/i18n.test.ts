@@ -61,3 +61,26 @@ describe('locale dictionaries', () => {
     }
   })
 })
+
+describe('dictionary coverage', () => {
+  it('defines every key the client code actually asks for', async () => {
+    // 回归守卫:0.15 的「本轮改动」分组曾因漏键而在界面上显示原始 key。
+    // 这里扫描客户端源码里的 tr('...') 调用,断言每个 key 都在基准词典里。
+    const { readFile } = await import('node:fs/promises')
+    const { readdir } = await import('node:fs/promises')
+    const { join } = await import('node:path')
+    const root = join(process.cwd(), 'src/client')
+    const files = (await readdir(root)).filter((file) => file.endsWith('.ts') || file.endsWith('.tsx'))
+    const used = new Set<string>()
+    for (const file of files) {
+      const source = await readFile(join(root, file), 'utf8')
+      for (const match of source.matchAll(/\btr\('([^']+)'/g)) {
+        const key = match[1]
+        if (key !== undefined) used.add(key)
+      }
+    }
+    expect(used.size).toBeGreaterThan(50)
+    const missing = [...used].filter((key) => !(key in BASE)).sort()
+    expect(missing).toEqual([])
+  })
+})

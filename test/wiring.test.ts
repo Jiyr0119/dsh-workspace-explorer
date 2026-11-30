@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { apply } from '../src/client/index'
 import { currentFileDragFace, setFileDragFace } from '../src/client/platform'
+import { closeEditor, currentEditorRequest } from '../src/client/editor'
 import type { FileDragFace } from '../src/client/platform'
 
 /**
@@ -39,13 +40,15 @@ interface Recording {
   tabs: string[]
   /** 命令被拒绝时经 SessionInput.notify 展示的提示。 */
   notices: Array<{ level: string; text: string }>
+  /** 交给平台文档预览的资源地址(sidebarRight.openResource)。 */
+  opens: string[]
 }
 
 /** 假客户端 Context:服务全部就绪,记录每次注册。 */
 function fakeContext(overrides: Record<string, unknown> = {}): { ctx: never; recorded: Recording } {
   const recorded: Recording = {
     definitions: [], shortcuts: [], contributions: [], slots: [], injected: [], mounted: [],
-    commands: [], tabs: [], notices: [],
+    commands: [], tabs: [], notices: [], opens: [],
   }
   const slots = {
     inject(name: string, fn: () => unknown): () => void {
@@ -61,7 +64,7 @@ function fakeContext(overrides: Record<string, unknown> = {}): { ctx: never; rec
     slots,
     locale: { register: () => () => {}, bind: () => (key: string) => key },
     sidebarRight: {
-      openResource: () => {},
+      openResource: (address: string) => { recorded.opens.push(address) },
       openTab: (kind: string) => { recorded.tabs.push(kind) },
     },
     sidebarRightTabs: {
@@ -157,7 +160,26 @@ describe('client wiring (P2)', () => {
     const body = recorded.slots.find((slot) => slot.name === 'sidebar.right.pane.tab')
     expect(body?.key).toBe('@jiyr0119/dsh-workspace-explorer')
     const iconKeys = recorded.slots.filter((slot) => slot.name === 'contextMenu.icon').map((slot) => slot.key)
-    expect(iconKeys).toEqual(expect.arrayContaining(['wsx.ref', 'wsx.content', 'wsx.copy']))
+    expect(iconKeys).toEqual(expect.arrayContaining(['wsx.ref', 'wsx.content', 'wsx.copy', 'wsx.preview', 'wsx.edit']))
+  })
+
+  it('contributes the document-preview header actions (insert content / edit)', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    // 0.17 项 C:平台文档预览头部的 list slot(session 作用域:组件拿到 sessionId + absolutePath)
+    const documentActions = recorded.slots.find((slot) => slot.name === 'sidebar.right.tab.document.actions')
+    expect(documentActions).toBeDefined()
+    expect(documentActions?.id).toBe('workspace-explorer-document-actions')
+    // 平台没有文档预览时 inject 回调不运行,插件其余部分照常(见"older compositions"用例)
+    const legacy = fakeContext({ slots: { inject: () => () => {}, register: () => () => {} } })
+    expect(() => apply(legacy.ctx)).not.toThrow()
+  })
+
+  it('mounts the global editor host on shell.overlay (edit works without any preview)', () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    const overlayIds = recorded.slots.filter((slot) => slot.name === 'shell.overlay').map((slot) => slot.id)
+    expect(overlayIds).toEqual(expect.arrayContaining(['workspace-explorer-panel', 'workspace-explorer-editor']))
   })
 
   it('registers the tab chip title and a guide glyph', () => {
@@ -257,7 +279,7 @@ describe('client wiring (P2)', () => {
     if (fileContribution === undefined || directoryContribution === undefined) throw new Error('missing contribution')
     const signal = new AbortController().signal
     const fileActions = await fileContribution.resolve({ sessionId: 's1', path: '/ws/a.ts', line: 12 }, signal) as Array<{ id: string; label: string; failureLabel?: string }>
-    expect(fileActions.map((action) => action.id)).toEqual(expect.arrayContaining(['insert-ref', 'insert-content', 'copy-path']))
+    expect(fileActions.map((action) => action.id)).toEqual(expect.arrayContaining(['insert-ref', 'insert-content', 'edit', 'open-preview', 'copy-path']))
     // 标签必须是本地化后的字符串,不能漏成字典键
     for (const action of fileActions) {
       expect(typeof action.label).toBe('string')
@@ -270,6 +292,40 @@ describe('client wiring (P2)', () => {
     expect(ids).toContain('copy-path')
     // 目录不能"插入内容"
     expect(ids).not.toContain('insert-content')
+  })
+
+  it('opens files through the platform document preview from the context menu', async () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    const fileContribution = recorded.contributions.find((contribution) => contribution.target === 'file')
+    if (fileContribution === undefined) throw new Error('missing contribution')
+    const signal = new AbortController().signal
+    const actions = await fileContribution.resolve({ sessionId: 's1', path: '/ws/a.ts', line: 7 }, signal) as Array<{ id: string; run?: () => void | Promise<void> }>
+    const openPreview = actions.find((action) => action.id === 'open-preview')
+    expect(openPreview).toBeDefined()
+    await openPreview?.run?.()
+    const openAtLine = actions.find((action) => action.id === 'open-at-line')
+    expect(openAtLine).toBeDefined()
+    await openAtLine?.run?.()
+    // 两条入口都走同一个平台 openResource(资源地址带 Session 身份)
+    expect(recorded.opens).toHaveLength(2)
+    expect(recorded.opens[0]).toMatch(/^dsh-resource:\/\/file\/session\/s1\//)
+    expect(recorded.opens[1]).toBe(recorded.opens[0])
+  })
+
+  it('opens the editor from the context menu without any platform preview', async () => {
+    const { ctx, recorded } = fakeContext()
+    apply(ctx)
+    const fileContribution = recorded.contributions.find((contribution) => contribution.target === 'file')
+    if (fileContribution === undefined) throw new Error('missing contribution')
+    const signal = new AbortController().signal
+    const actions = await fileContribution.resolve({ sessionId: 's1', path: '/ws/a.ts' }, signal) as Array<{ id: string; run?: () => void | Promise<void> }>
+    const edit = actions.find((action) => action.id === 'edit')
+    expect(edit).toBeDefined()
+    await edit?.run?.()
+    expect(currentEditorRequest()).toMatchObject({ sessionId: 's1', absolutePath: '/ws/a.ts' })
+    closeEditor()
+    expect(currentEditorRequest()).toBeNull()
   })
 
   it('mounts our own workspaceExplorer Remote contribution and injects its namespace', () => {

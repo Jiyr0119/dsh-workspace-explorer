@@ -117,9 +117,6 @@
 .dshwe-row-sel:hover { background: rgba(65, 118, 230, .24); }
 .dshwe-selbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2)); background: var(--dsw-alias-bg-layer-1, #222); flex: none; }
 .dshwe-selbar-count { flex: 1; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-primary, #e8e8e8); font-variant-numeric: tabular-nums; }
-.dshwe-pager-btn { flex: none; width: 24px; height: 24px; border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); background: transparent; color: var(--dsw-alias-label-secondary, #9a9a9a); border-radius: 8px; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-.dshwe-pager-btn:hover:not(:disabled) { color: var(--dsw-alias-label-primary, #e8e8e8); background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
-.dshwe-pager-btn:disabled { opacity: .4; cursor: not-allowed; }
 .dshwe-size { flex: none; color: var(--dsw-alias-label-caption, #8a8a8a); font-size: 11px; font-variant-numeric: tabular-nums; padding-left: 6px; }
 /* ---- 文件图标按钮(可点击打开预览) ---- */
 .dshwe-file-ico-btn {
@@ -150,24 +147,7 @@
 @media (prefers-reduced-motion: reduce) { .dshwe-spin { animation-duration: 1.6s } }
 .dshwe-empty { padding: 20px 18px; color: var(--dsw-alias-label-secondary, #9a9a9a); font-size: 12.5px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .dshwe-empty-ico { color: var(--dsw-alias-label-dimmed, #777); opacity: .8; }
-/* ---- Split view:左侧预览/编辑面板 + 右侧文件树 ---- */
-.dshwe-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
-.dshwe-tree-col { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
-.dshwe-preview-slot {
-  flex: none; width: 340px; display: flex; flex-direction: column;
-  border-right: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2));
-  background: var(--dsw-alias-bg-layer-1, #222);
-  animation: dshwe-slide-in .2s ease;
-}
-@keyframes dshwe-slide-in { from { width: 0; opacity: 0 } to { width: 340px; opacity: 1 } }
-@media (prefers-reduced-motion: reduce) { .dshwe-preview-slot { animation: none } }
-/* ---- 预览/编辑面板 ---- */
-.dshwe-preview-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow: hidden; }
-.dshwe-preview-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px 6px; flex: none; flex-wrap: wrap; }
-.dshwe-preview-name { font-size: 12.5px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dshwe-preview-meta { font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); flex: none; }
-.dshwe-preview-pre { flex: 1; overflow: auto; margin: 0; padding: 4px 12px 10px; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary, #e8e8e8); white-space: pre; }
-/* 保存后的 diff 回看:头部紧凑增删标记 + 等宽 unified diff(截断提示在末尾) */
+/* 保存后的 diff 回看:紧凑增删标记 + 等宽 unified diff(截断提示在末尾) */
 .dshwe-diffstat { flex: none; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--dsw-alias-state-success-primary, #3fb950); }
 .dshwe-diff { flex: 1; overflow: auto; margin: 0; padding: 4px 12px 10px; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary, #e8e8e8); }
 .dshwe-diff-line { display: flex; gap: 6px; white-space: pre; }
@@ -179,7 +159,6 @@
 .dshwe-diff-del .dshwe-diff-mark { color: inherit; }
 .dshwe-diff-hunk { white-space: pre; color: var(--dsw-alias-state-business-primary, #4176e6); }
 .dshwe-diff-note { padding-top: 6px; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); }
-.dshwe-preview-actions { display: flex; align-items: center; gap: 8px; padding: 0 12px 10px; flex: none; }
 /* ---- 编辑器 textarea ---- */
 .dshwe-editor {
   flex: 1; resize: none; border: 0; outline: none; padding: 4px 12px 10px;
@@ -188,7 +167,6 @@
   white-space: pre; overflow: auto; tab-size: 2;
 }
 .dshwe-editor:focus { outline: none; }
-.dshwe-edit-saving { font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); }
 .dshwe-edit-saveerr { font-size: 11px; color: var(--dsw-alias-state-error-primary, #e5484d); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dshwe-prevbtn { flex: none; height: 28px; border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); background: transparent; color: var(--dsw-alias-label-secondary, #9a9a9a); border-radius: 8px; padding: 0 10px; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .dshwe-prevbtn:hover { color: var(--dsw-alias-label-primary, #e8e8e8); background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
@@ -272,6 +250,43 @@
 }
 .dshwe-star-link:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
 
+/* ---- 平台文档预览头部动作(0.17:插入内容 / 编辑) ---- */
+.dshwe-docactions { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.dshwe-docactions-status { font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ---- 编辑对话框(0.17:模态浮在视口中央;不参与树的 roving tabindex) ---- */
+.dshwe-modal-backdrop {
+  position: fixed; inset: 0; z-index: 320;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .45);
+  padding: 24px;
+  pointer-events: auto;
+}
+.dshwe-modal {
+  display: flex; flex-direction: column;
+  width: min(760px, calc(100vw - 48px));
+  height: min(640px, calc(100vh - 96px));
+  min-height: 320px;
+  background: var(--dsw-alias-bg-layer-2, #262626);
+  color: var(--dsw-alias-label-primary, #e8e8e8);
+  border: 1px solid var(--dsw-alias-border-inverted, rgba(128,128,128,.28));
+  border-radius: 14px;
+  box-shadow: var(--dsw-shadow-lv3, 0 12px 32px rgba(0,0,0,.35));
+  overflow: hidden;
+  outline: none;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2, rgba(128,128,128,.4));
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2, rgba(128,128,128,.6));
+}
+.dshwe-modal:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; }
+.dshwe-modal-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; flex: none; border-bottom: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2)); }
+.dshwe-modal-title { margin: 0; font-size: 14px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dshwe-modal-file { font-weight: 400; color: var(--dsw-alias-label-secondary, #9a9a9a); }
+.dshwe-edit-dirty { flex: none; font-size: 11px; color: var(--dsw-alias-state-business-primary, #4176e6); }
+.dshwe-modal-note { padding: 14px 16px; display: flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary, #9a9a9a); font-size: 12.5px; }
+.dshwe-modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.dshwe-modal-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; flex: none; flex-wrap: wrap; border-top: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2)); }
+.dshwe-modal-meta { flex: 1; min-width: 0; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dshwe-prevbtn-on { color: var(--dsw-alias-state-business-primary, #4176e6); border-color: rgba(65,118,230,.55); }
 /* ---- @引用 高亮装饰(纯文本引用路径) ----
    DSH 输入框扫描 draft 中 @path 后,对匹配 lexicon 的范围添加装饰;
    这里通过 CSS 变量 + 属性选择器覆盖颜色,按文件类型区分 */

@@ -30,13 +30,11 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     hideNoise: z<boolean, boolean, "volatile-defined">;
     showSize: z<boolean, boolean, "volatile-defined">;
     refStyle: z<"relative" | "absolute", "relative" | "absolute", "volatile-defined">;
-    peekLines: z<30 | 60 | 120, 30 | 60 | 120, "volatile-defined">;
     width: z<320 | 384 | 480, 320 | 384 | 480, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     hideNoise: z<boolean, boolean, "volatile-defined">;
     showSize: z<boolean, boolean, "volatile-defined">;
     refStyle: z<"relative" | "absolute", "relative" | "absolute", "volatile-defined">;
-    peekLines: z<30 | 60 | 120, 30 | 60 | 120, "volatile-defined">;
     width: z<320 | 384 | 480, 320 | 384 | 480, "volatile-defined">;
 }>>, "plain">;
 declare const _default: {
@@ -44,13 +42,11 @@ declare const _default: {
         hideNoise: z<boolean, boolean, "volatile-defined">;
         showSize: z<boolean, boolean, "volatile-defined">;
         refStyle: z<"relative" | "absolute", "relative" | "absolute", "volatile-defined">;
-        peekLines: z<30 | 60 | 120, 30 | 60 | 120, "volatile-defined">;
         width: z<320 | 384 | 480, 320 | 384 | 480, "volatile-defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         hideNoise: z<boolean, boolean, "volatile-defined">;
         showSize: z<boolean, boolean, "volatile-defined">;
         refStyle: z<"relative" | "absolute", "relative" | "absolute", "volatile-defined">;
-        peekLines: z<30 | 60 | 120, 30 | 60 | 120, "volatile-defined">;
         width: z<320 | 384 | 480, 320 | 384 | 480, "volatile-defined">;
     }>>, "plain">;
     /**

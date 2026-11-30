@@ -1,5 +1,23 @@
 # Changelog
 
+## [v0.17.0] - 2026-11-30 — 预览交给平台 / platform-native preview
+
+### 重构 Refactor
+
+- **预览改用平台原生文档预览** — 删除自绘预览(`<pre>` + 翻页器 + 行数/页状态)与 `peekLines` 设置;点击行、Enter/Space/P、命中行 `:line` 全部改为 `ctx.sidebarRight.openResource('dsh-resource://file/…', { params: { line } })`。于是 markdown / HTML / 图片 / PDF / Office / Excel 预览、增量分页、`scrollToLine`+`markLine`、`PathLabel` 头部与查看器切换都由平台提供,插件不再维护一套渲染器 / **Preview is the platform's** — the hand-rolled `<pre>` + pager + `peekLines` setting are gone; row activation, Enter/Space/P and the `:line` chip now call `ctx.sidebarRight.openResource('dsh-resource://file/…', { params: { line } })`, so markdown/HTML/images/PDF/Office/Excel, incremental paging, `scrollToLine`+`markLine`, the `PathLabel` header and the viewer picker all come from the platform.
+- **编辑保留为独立模态** — 平台明确不提供写入(workspaceFiles 只有 read/readBytes/stat/list/search/changes),因此编辑仍是本插件的 `workspaceExplorer.write` Remote,但改为 `role="dialog"` + `aria-modal` 的模态:打开时读全文(4 MB 上限)、保存时同时发送 **`expectedVersion` + `expectedSize`**(拒绝覆盖已被外部修改的文件)、保存后显示 `+N −M` 与 unified diff 回看;Escape 关闭并还原焦点。可从行右键「编辑」与预览头部「编辑」两处进入 / **Editing stays ours, as a modal** — the platform has no write path, so editing remains the plugin's `workspaceExplorer.write` Remote behind a `role="dialog"` + `aria-modal` modal: it reads the whole file (4 MB cap), saves with **`expectedVersion` + `expectedSize`** (refusing to overwrite an externally changed file) and shows `+N −M` plus the unified diff; Escape closes and restores focus. Reachable from the row context menu and the preview header.
+- **预览头部动作** — 注册 `sidebar.right.tab.document.actions`,在平台预览头部提供「插入内容」与「编辑」两个本地化动作(owner props `{ absolutePath }` + 会话标准值给出 sessionId);平台未挂载文档预览时右键菜单仍可编辑 / **Preview header actions** — a `sidebar.right.tab.document.actions` contribution adds localized Insert content / Edit buttons to the platform preview header; the context menu still offers Edit when the document preview is not mounted.
+- **整读语义对齐平台** — `remoteWholeText` 只按 `offset` 分页(不再传人为 `limit`),遵循 `lines`/`eof`/`version`,版本漂移即拒绝,并在拼接时恢复 `bytes` 隐含的尾换行/BOM,避免保存时改写文件首尾。
+
+### 质量 Quality
+
+- **DOM 集成测试闸门** — 新增 jsdom + React Testing Library 的 38 个用例(总计 **304 用例 / 21 文件**),渲染真实组件覆盖:树角色/`aria-level`/roving tabindex、方向键导航、行激活 → 平台预览地址、右键菜单目标形状与省略号、预览头部动作、编辑模态(焦点/保存请求形状/diff/冲突错误)、`/files` 命令、改动分组、800 行渲染预算与「显示更多」、搜索与 `:line` 键盘可达。用三个变异(tabIndex 恒 -1、去掉 `expectedVersion`、目录行标成 file)证明测试会失败。
+- **补齐漏翻键** — 闸门发现「本轮改动」分组与附件拖拽提示的 6+1 个文案键从未加入词典(界面显示原始 key);已补齐 8 种语言,并新增**源码扫描守卫**:断言客户端每个 `tr('…')` 都存在于基准词典。
+
+### 测试 Tests
+
+- 304 个用例 / 21 个文件(node 单元 266 + jsdom DOM 38)。
+
 ## [v0.16.0] - 2026-11-30 — Agent 侧能力 / agent-facing
 
 ### 新功能 Feature

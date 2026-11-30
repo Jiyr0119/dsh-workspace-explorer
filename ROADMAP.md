@@ -131,6 +131,20 @@ built-ins → remove duplication.
 
 ---
 
+### 0.17 — 预览与编辑对齐平台(Preview & edit follow the platform)
+
+> 主题:预览是"平台已经做得更好"的典型,编辑是"平台明确不做"的典型。前者删、后者留。
+
+| # | 工作项 | 依据 | 验收 | 规模 |
+|---|---|---|---|---|
+| 1 ✅ | **删除自绘预览** | 平台文档预览覆盖 markdown/HTML/图片/PDF/Office/Excel、增量分页、`:line` 跳行(`dsh-client-ui-sidebar-documentpreview`) | 行激活/Enter/P/`:line` 全走 `openResource`;`peekLines` 与 `<pre>`/翻页器删除 | M |
+| 2 ✅ | **编辑保留为模态** | 平台无写入 API(workspaceFiles 只有 read/readBytes/stat/list/search/changes;`fileActions.save` 只导出字节) | `role=dialog` + 焦点陷阱 + Escape;保存带 `expectedVersion`+`expectedSize`;冲突给本地化错误;保存后 `+N −M` + unified diff | M |
+| 3 ✅ | **预览头部动作** | 公开 list slot `sidebar.right.tab.document.actions`(owner `{absolutePath}` + 会话标准值) | 「插入内容」/「编辑」出现在平台预览头部;文档预览未挂载时右键仍可编辑 | S |
+| 4 ✅ | **整读语义对齐** | `WorkspaceFileText` 的 1-based `offset`/`lines`/`eof`/`version` | 只按 offset 分页、版本漂移拒绝、恢复 `bytes` 隐含的尾换行/BOM | S |
+| 5 ✅ | **DOM 集成闸门** | 13 个文件全是单元/接线测试,没人渲染过 UI | jsdom + RTL 38 例(树角色/键盘/预览地址/菜单/模态/命令/改动分组/渲染预算/搜索);用 3 个变异证明会失败 | M |
+
+**上游请求**:`sidebar.files.tree` 的扩展需求已整理为可直接提交的文档 [`docs/upstream-requests/0001-sidebar-files-tree-reuse.md`](./docs/upstream-requests/0001-sidebar-files-tree-reuse.md)。
+
 ## 3. 明确不做 / Non-goals
 
 - ❌ 重写内置文件树或内置预览(平台已提供,重复实现只会漂移)。
@@ -146,7 +160,7 @@ built-ins → remove duplication.
 |---|---|---|
 | **上游 API 扩展** | `sidebar.files.tree` 若要被第三方复用,需补:行拖拽(payload 回调)、选择事件(`onOpen/onToggle` 带 event)、扁平 `:line` 行、`role=treeitem`/`aria-level`、渲染上限 | 0.15 第 1 项因此阻塞;已记录到 `docs/native-package.md` |
 | **DSH 升级节奏** | 每个 rc 发布后 24h 内跑一遍 | ①读 `docs/upgrade-guide` 与本次相关的条目;②核三件套:`engines.dsh` / `dsh.client.inject` 行名 / 槽位与 keyed key;③真机跑 smoke;④必要时发 `next` 预发布 |
-| **真机/端到端** | 补上目前缺的一环 | 用浏览器自动化走:打开 tab → 展开 → 预览 → 插入 → 右键菜单 → 编辑保存;截图对比作为视觉回归基线 |
+| **真机/端到端** | ✅ DOM 集成闸门已落地(0.17):jsdom + RTL 38 例渲染真实组件;仍缺**真实浏览器**的布局/拖拽/平台预览渲染与截图对比 | 浏览器段仍需一次人工/Playwright 冒烟;DOM 段已进 CI |
 | **端到端缺口** | 0.13 / 0.14 均无浏览器 e2e | 两版只有单元用例 + `typecheck`/`build`,面板交互与保存流程尚未真机验证(未验证 / not yet verified) |
 | **CI 加固** | actions 升 v5(Node 20 告警);加 Node 24(DSH 要求 ≥24.9);加 `npm pack` 内容校验;加 DSH 兼容矩阵(rc 前一个版本 + 当前) | 现在只跑 install/test/typecheck/build |
 | **构建卫生** | 处理 tsdown 弃用告警(`external`/`noExternal` → `deps.neverBundle`/`alwaysBundle`);保持产物可复现 | 已在 0.12.0 修掉 class map 顺序与清空 `lib/types` 两个坑 |
@@ -163,6 +177,7 @@ built-ins → remove duplication.
 | **0.12.0** | rc.5 适配 + 原生 tab | 清单/依赖对齐、macOS 拖拽区、原生右侧栏 tab、平台右键菜单、实时刷新、`@` 搜索改 ripgrep |
 | **0.13.0** | 平台收尾 | 8 种语言、快捷键命令、tab/引导页图标、按会话状态保活、ARIA tree + 键盘导航、行内省略号、大仓库渲染预算 |
 | **0.14.0** | Host 一等 Remote | `workspaceExplorer.write` / `contentSearch` 走 Typert Remote;删除全部 `/dsh-we/api/*` 与自建门禁;内容搜索改打包 ripgrep |
+| **0.17.0** | 预览交给平台 | 删除自绘预览与 `peekLines`,行激活走平台文档预览;编辑保留为模态(版本冲突 + diff 回看);预览头部动作;DOM 集成闸门(38 例)与漏翻守卫 |
 | **0.16.0** | Agent 侧 | `/files` 客户端命令;保存后 `+N −M` 与 unified diff 回看;`workspace_outline` 决策为**不做**(有记录) |
 | **0.15.0** | 与内置互补 | 「本轮改动」分组、引用文本规范化(可点击文件卡片)、拖拽真附件;`sidebar.files.tree` 复用因上游缺 API 延后 |
 | **0.14.1** | Remote 加固 | 方法内严格输入校验(类型/边界/体积)、内容搜索 `maxFiles` 真正终止扫描、`truncated` 语义如实 |
