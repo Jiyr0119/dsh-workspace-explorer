@@ -131,3 +131,19 @@ apply(ctx)                                        apply(ctx)
 - 真机浏览器里点「保存 / 内容搜索」的 UI 端到端路径(本环境无法控制运行中的 DSH 页面)。
 - 远程 Host(非 owner Peer + `remoteAccess` + 执行世界路径)场景。
 - 平台升级后 `$mount` 校验/`RemoteErrorDetailsMap` 合并是否仍兼容(见风险)。
+
+
+## 上游扩展请求:`sidebar.files.tree` 的第三方复用面
+
+0.15 计划复用内置 `sidebar.files.tree` Factory 渲染面板列表,实测(rc.5 与 0.2.3-alpha.3 同形)后放弃:
+该 Factory 是**只读展示面**,缺少本插件已依赖的以下能力,采用即可造成回归。
+
+| 缺少的能力 | 本插件当前依赖 |
+|---|---|
+| 行拖拽(`draggable` / dragstart payload) | `@引用` 拖拽 + `fileDrag` 真附件拖拽 |
+| 选择事件(`onOpen` / `onToggle` 不带 event) | Shift / ⌘ 区间多选批量插入 |
+| 扁平 `:line` 命中行 | 内容搜索命中行(文件名 + 行号 + 片段) |
+| `role=treeitem` / `aria-level` / `aria-multiselectable` | 0.13 的 ARIA tree 与键盘导航 |
+| 渲染上限 | 800 行渲染预算(大仓库不卡) |
+
+若上游愿意补一行 `renderRow` 覆盖或上述回调,本插件可以删除自绘行渲染(约 200 行),并同时获得内置树的焦点/滚动/揭示行为。

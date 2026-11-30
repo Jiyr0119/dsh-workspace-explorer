@@ -13,8 +13,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  EXPLORER_NAMESPACE, WRITE_MAX_BYTES, WorkspaceExplorerService, parseContentSearchRequest, parseWriteRequest,
-  versionOf, writeWorkspaceFile, type WorkspaceRegistryLike,
+  CHANGES_MAX_FILES, EXPLORER_NAMESPACE, WRITE_MAX_BYTES, WorkspaceExplorerService, parseChangesSummaryRequest,
+  parseContentSearchRequest, parseWriteRequest, sanitizeChangesSummary, versionOf, writeWorkspaceFile,
+  type WorkspaceChangesLike, type WorkspaceRegistryLike,
 } from '../src/host/remote'
 
 /** 假 Cordis Context:记录 service 注册,并按需同步回调 `ctx.inject`。 */
@@ -83,17 +84,17 @@ describe('WorkspaceExplorerService contract (SRC reflection surface)', () => {
     expect(service.typertRemote.namespace).toBe(EXPLORER_NAMESPACE)
   })
 
-  it('marks exactly the two direct Remote methods', () => {
+  it('marks exactly the three direct Remote methods', () => {
     const { provided } = serviceWith()
     const service = provided.get(EXPLORER_NAMESPACE) as WorkspaceExplorerService
     const markers = remoteMethods(service).map((marker) => `${marker.method}:${marker.invocation.kind}`)
-    expect(markers).toEqual(['write:direct', 'contentSearch:direct'])
+    expect(markers).toEqual(['write:direct', 'contentSearch:direct', 'changesSummary:direct'])
   })
 
   it('uses simple identifier parameters, the SRC fallback signature limit', () => {
     const { provided } = serviceWith()
     const service = provided.get(EXPLORER_NAMESPACE) as WorkspaceExplorerService
-    for (const method of ['write', 'contentSearch'] as const) {
+    for (const method of ['write', 'contentSearch', 'changesSummary'] as const) {
       const source = Function.prototype.toString.call(service[method])
       const open = source.indexOf('(')
       const close = source.indexOf(')', open + 1)
@@ -386,5 +387,68 @@ describe('service-level gating', () => {
     } finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('changesSummary (workspace/changes summaries)', () => {
+  const signal = new AbortController().signal
+  const summary = {
+    turn: 4,
+    files: [{ path: 'src/a.ts', display: 'src/a.ts', added: 3, deleted: 1 }],
+    total: 1,
+    added: 3,
+    deleted: 1,
+  }
+
+  it('validates the request shape strictly', () => {
+    expect(parseChangesSummaryRequest({ sessionId: 's1', seq: 7 })).toEqual({ sessionId: 's1', seq: 7 })
+    expect(() => parseChangesSummaryRequest(null)).toThrowError(/changesSummary requires/)
+    expect(() => parseChangesSummaryRequest({ seq: 7 })).toThrowError(/changesSummary.sessionId/)
+    expect(() => parseChangesSummaryRequest({ sessionId: 's1', seq: -1 })).toThrowError(/changesSummary.seq/)
+    expect(() => parseChangesSummaryRequest({ sessionId: 's1', seq: 1.5 })).toThrowError(/changesSummary.seq/)
+  })
+
+  it('sanitizes summaries: drops malformed rows, clamps counts and caps the list', () => {
+    expect(sanitizeChangesSummary(undefined)).toBeNull()
+    const files = Array.from({ length: CHANGES_MAX_FILES + 20 }, (_, index) => ({
+      path: `f${String(index)}.ts`, display: `f${String(index)}.ts`, added: index, deleted: 0,
+    }))
+    const clean = sanitizeChangesSummary({ turn: 2, files, total: files.length, added: 9, deleted: 0 })
+    expect(clean?.files).toHaveLength(CHANGES_MAX_FILES)
+    expect(sanitizeChangesSummary({
+      turn: 0,
+      files: [
+        { path: '', display: 'nope', added: 1, deleted: 1 },
+        { path: 'ok.ts', display: '', added: -2, deleted: 1.5, binary: true },
+      ],
+      total: 0,
+      added: 0,
+      deleted: 0,
+    } as never)).toMatchObject({
+      turn: 1,
+      total: 1,
+      files: [{ path: 'ok.ts', display: 'ok.ts', added: 0, deleted: 0, binary: true }],
+    })
+  })
+
+  it('serves the summary from the platform workspaceChanges service', async () => {
+    const service = serviceWith({
+      workspaceChanges: { summary: (sessionId: string, seq: number) => (sessionId === 's1' && seq === 7 ? summary : undefined) } satisfies WorkspaceChangesLike,
+    }).service
+    await expect(service.changesSummary({ sessionId: 's1', seq: 7 }, signal)).resolves.toEqual(summary)
+    await expect(service.changesSummary({ sessionId: 's1', seq: 8 }, signal))
+      .rejects.toMatchObject({ code: 'workspace-explorer/changes-unavailable' })
+  })
+
+  it('reports a stable failure code when the host does not mount workspace-changes', async () => {
+    const service = serviceWith().service
+    await expect(service.changesSummary({ sessionId: 's1', seq: 1 }, signal))
+      .rejects.toMatchObject({ code: 'workspace-explorer/changes-unavailable' })
+  })
+
+  it('marks exactly the three direct Remote methods on the prototype surface', () => {
+    const { provided } = serviceWith()
+    const service = provided.get(EXPLORER_NAMESPACE) as WorkspaceExplorerService
+    expect(remoteMethods(service).map((marker) => marker.method)).toContain('changesSummary')
   })
 })

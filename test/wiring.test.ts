@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { apply } from '../src/client/index'
+import { currentFileDragFace, setFileDragFace } from '../src/client/platform'
+import type { FileDragFace } from '../src/client/platform'
 
 /**
  * P2 接线测试:用假的 Cordis Context 驱动客户端 `apply()`,断言
@@ -201,7 +203,23 @@ describe('client wiring (P2)', () => {
     const contribution = recorded.mounted[0] as { package: string; descriptors: Array<{ namespace: string; method: string }> }
     expect(contribution.package).toBe('@jiyr0119/dsh-workspace-explorer')
     expect(contribution.descriptors.map((descriptor) => `${descriptor.namespace}/${descriptor.method}`))
-      .toEqual(['workspaceExplorer/write', 'workspaceExplorer/contentSearch'])
+      .toEqual(['workspaceExplorer/write', 'workspaceExplorer/contentSearch', 'workspaceExplorer/changesSummary'])
+  })
+
+  it('wires the platform fileDrag channel for real-attachment drags (0.15 item 3)', () => {
+    const fileDrag: FileDragFace = {
+      actions: {
+        prepare: async () => ({ start: () => false, release: () => {} }),
+        reportFailure: () => {},
+      },
+      read: () => undefined,
+    }
+    const { ctx, recorded } = fakeContext({ fileDrag })
+    apply(ctx)
+    expect(recorded.injected).toContainEqual(['fileDrag'])
+    expect(currentFileDragFace()).toBe(fileDrag)
+    setFileDragFace(null)
+    expect(currentFileDragFace()).toBeNull()
   })
 
   it('keeps the other mount points registered', () => {

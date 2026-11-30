@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  childRel, EXPLORER_CONTRIBUTION, EXPLORER_NAMESPACE, explorerHostFace, isInsideRoot, isNotTextCode, joinPages,
-  normalizeRoot, NOT_TEXT_CODE, pageOf, remoteContentSearch, remoteWrite, setExplorerFace, toPlatformEntries,
+  childRel, currentFileDragFace, EXPLORER_CONTRIBUTION, EXPLORER_NAMESPACE, explorerHostFace, isInsideRoot,
+  isNotTextCode, joinPages, normalizeRoot, NOT_TEXT_CODE, pageOf, remoteChangesSummary, remoteContentSearch,
+  remoteReadBytes, remoteWrite, setExplorerFace, setFileDragFace, toPlatformEntries,
 } from '../src/client/platform'
-import type { ExplorerFace, ExplorerRemoteLike } from '../src/client/platform'
+import type { ExplorerFace, ExplorerRemoteLike, FileDragFace } from '../src/client/platform'
 import type { WorkspaceFileText } from '@deepseek-ai/dsh-api-workspace-files/types'
 
 describe('normalizeRoot / childRel / isInsideRoot', () => {
@@ -330,6 +331,7 @@ describe('EXPLORER_CONTRIBUTION', () => {
     expect(EXPLORER_CONTRIBUTION.descriptors.map((descriptor) => `${descriptor.namespace}/${descriptor.method}`)).toEqual([
       `${EXPLORER_NAMESPACE}/write`,
       `${EXPLORER_NAMESPACE}/contentSearch`,
+      `${EXPLORER_NAMESPACE}/changesSummary`,
     ])
     for (const descriptor of EXPLORER_CONTRIBUTION.descriptors) {
       expect(descriptor.invocation.kind).toBe('direct')
@@ -355,7 +357,7 @@ describe('EXPLORER_CONTRIBUTION', () => {
   })
 
   it('exposes real parsers that refuse malformed input', () => {
-    const [write, search] = EXPLORER_CONTRIBUTION.descriptors
+    const [write, search, changes] = EXPLORER_CONTRIBUTION.descriptors
     const writeRequest = write?.parameters[0]?.codec.create()
     expect(writeRequest?.parse({ root: '/ws', rel: 'a.txt', content: 'x' })).toEqual({ root: '/ws', rel: 'a.txt', content: 'x' })
     expect(() => writeRequest?.parse({ root: '/ws' })).toThrow(/write.request.rel/)
@@ -363,6 +365,9 @@ describe('EXPLORER_CONTRIBUTION', () => {
     expect(searchRequest?.parse({ root: '/ws', query: 'q', ignore: ['node_modules'] }))
       .toEqual({ root: '/ws', query: 'q', ignore: ['node_modules'] })
     expect(() => searchRequest?.parse({ root: '/ws', query: 1 })).toThrow(/contentSearch.request.query/)
+    const changesRequest = changes?.parameters[0]?.codec.create()
+    expect(changesRequest?.parse({ sessionId: 's1', seq: 4 })).toEqual({ sessionId: 's1', seq: 4 })
+    expect(() => changesRequest?.parse({ sessionId: 's1', seq: -1 })).toThrow(/changesSummary.request.seq/)
   })
 })
 
@@ -465,5 +470,95 @@ describe('ExplorerRemoteLike', () => {
     }
     void remote.$mount(EXPLORER_CONTRIBUTION)
     expect(mounted).toEqual([EXPLORER_CONTRIBUTION])
+  })
+})
+
+
+// ---------------------------------------------------------------------------
+// 0.15:二进制读(真附件)与改动摘要 Remote
+// ---------------------------------------------------------------------------
+
+describe('remoteReadBytes (binary reads for attachment drags)', () => {
+  afterEach(() => setWorkspaceFilesFace(null))
+
+  const bytesFace = (result: unknown): WorkspaceFilesFace => ({
+    list: async () => ({ ok: true, value: { path: '', entries: [], truncated: false } }),
+    read: async () => ({ ok: true, value: { absolutePath: '/ws/a', version: 'v', offset: 1, text: '', lines: 0, eof: true } }),
+    readBytes: async () => result as never,
+    stat: async () => ({ ok: true, value: { absolutePath: '/ws/a', version: 'v' } }),
+    search: async () => ({ ok: true, value: { matches: [], truncated: false, incomplete: false } }),
+    changes: async function* () { /* no frames */ },
+  })
+
+  it('reports no-remote when the platform face is absent or lacks readBytes', async () => {
+    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'no-remote' })
+    const legacy: WorkspaceFilesFace = { ...bytesFace(null) }
+    delete (legacy as { readBytes?: unknown }).readBytes
+    setWorkspaceFilesFace(legacy)
+    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'no-binary-face' })
+  })
+
+  it('maps a complete byte window and refuses partial or oversized reads', async () => {
+    const data = new Uint8Array([1, 2, 3])
+    setWorkspaceFilesFace(bytesFace({ ok: true, value: { absolutePath: '/ws/a.png', version: 'v', bytes: 3, offset: 0, data, eof: true } }))
+    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: true, size: 3, absolutePath: '/ws/a.png', eof: true })
+    setWorkspaceFilesFace(bytesFace({ ok: true, value: { absolutePath: '/ws/a.png', version: 'v', bytes: 3, offset: 0, data, eof: false } }))
+    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large' })
+    setWorkspaceFilesFace(bytesFace({ ok: true, value: { absolutePath: '/ws/a.png', version: 'v', bytes: 4096, offset: 0, data, eof: true } }))
+    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large' })
+  })
+
+  it('passes Host failures through with their stable code', async () => {
+    setWorkspaceFilesFace(bytesFace({ ok: false, error: { code: 'workspace-file/too-large', message: 'cap' } }))
+    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large', error: 'cap' })
+  })
+})
+
+describe('remoteChangesSummary (item 4)', () => {
+  afterEach(() => setExplorerFace(null))
+
+  const summary = { turn: 2, files: [{ path: 'a.ts', display: 'a.ts', added: 1, deleted: 0 }], total: 1, added: 1, deleted: 0 }
+  const face = (result: unknown): ExplorerFace => ({
+    write: async () => ({ ok: false, error: { code: 'x' } }),
+    contentSearch: async () => ({ ok: true, value: { hits: [], scanned: 0, truncated: false } }),
+    changesSummary: async () => result as never,
+  })
+
+  it('reports no-remote before a face with the method is mounted', async () => {
+    expect(await remoteChangesSummary({ sessionId: 's1', seq: 2 })).toMatchObject({ ok: false, code: 'no-remote' })
+    setExplorerFace({
+      write: async () => ({ ok: false, error: { code: 'x' } }),
+      contentSearch: async () => ({ ok: true, value: { hits: [], scanned: 0, truncated: false } }),
+    })
+    expect(await remoteChangesSummary({ sessionId: 's1', seq: 2 })).toMatchObject({ ok: false, code: 'no-remote' })
+  })
+
+  it('maps the summary and folds Host failures', async () => {
+    setExplorerFace(face({ ok: true, value: summary }))
+    expect(await remoteChangesSummary({ sessionId: 's1', seq: 2 })).toEqual({ ok: true, summary })
+    setExplorerFace(face({ ok: false, error: { code: 'workspace-explorer/changes-unavailable', message: 'gone' } }))
+    expect(await remoteChangesSummary({ sessionId: 's1', seq: 2 }))
+      .toMatchObject({ ok: false, code: 'workspace-explorer/changes-unavailable' })
+  })
+
+  it('rejects a malformed payload instead of rendering half a summary', async () => {
+    setExplorerFace(face({ ok: true, value: { turn: 1, files: 'nope' } }))
+    expect(await remoteChangesSummary({ sessionId: 's1', seq: 2 })).toMatchObject({ ok: false, code: 'bad-response' })
+  })
+})
+
+describe('fileDrag face registry (item 3)', () => {
+  afterEach(() => setFileDragFace(null))
+
+  it('keeps the service face until it is cleared', () => {
+    const face: FileDragFace = {
+      actions: { prepare: async () => ({ start: () => false, release: () => {} }), reportFailure: () => {} },
+      read: () => undefined,
+    }
+    expect(currentFileDragFace()).toBeNull()
+    setFileDragFace(face)
+    expect(currentFileDragFace()).toBe(face)
+    setFileDragFace(null)
+    expect(currentFileDragFace()).toBeNull()
   })
 })

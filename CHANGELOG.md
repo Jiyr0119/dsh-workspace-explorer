@@ -1,5 +1,26 @@
 # Changelog
 
+## [v0.15.0] - 2026-11-30 — 与内置互补 / compose with the built-ins
+
+### 新功能 Feature
+
+- **「本轮改动」分组** — 面板顶部新增本轮改动的文件列表,数据来自平台 `@deepseek-ai/dsh-workspace-changes`(`workspace/changes` 事件 + Host 摘要服务),经本插件的 `workspaceExplorer.changesSummary` Remote 取回;行复用普通行,可直接插入引用、预览、右键菜单与拖拽;没有改动、Host 未挂载该服务或事件已释放时整组隐藏 / **"Changes this turn" group** — a collapsible group above the tree lists the files changed in the current turn, fed by the platform `workspace/changes` event and its Host summary through the plugin's `changesSummary` Remote; rows are ordinary rows (insert reference, preview, context menu, drag) and the group hides itself when there is nothing to show.
+- **引用文本规范化** — 插入的 `@` 引用改为平台 tokenizer 的**规范形式**(空白路径加引号、目录带尾斜杠、不拼 `:line`),因此发送后会被渲染成可点击的文件卡片并打开同一个原生预览,而不是一段纯文本 / **Canonical mentions** — inserted `@` references now use the platform tokenizer's canonical form (quoted whitespace paths, trailing slash for directories, no `:line`), so after sending they render as clickable file cards that open the same native preview instead of plain text.
+- **拖拽真附件** — 把图片/PDF 从面板拖进输入框时,经 `@deepseek-ai/dsh-client-ui-file-drag` 的 `prepare()` 变成**真实附件**(字节取自 `workspaceFiles.readBytes`,16 MB 上限);文本文件仍插入 `@` 引用,拖到输入框外仍是引用 / **Real attachments on drag** — dragging an image/PDF into the composer now attaches the real file via `fileDrag.prepare()` (bytes from `workspaceFiles.readBytes`, 16 MB cap); text files still insert a reference, and drops outside the composer keep the reference behaviour.
+
+### 未完成 / Deferred
+
+- **复用 `sidebar.files.tree` Factory** — 未采用:该 Factory 是只读展示面,缺少行拖拽(payload)、选择事件(`onOpen/onToggle` 无 event)、`:line` 扁平命中行、`role=treeitem`/`aria-level` 与渲染上限等本插件已经依赖的能力。强行采用会回退 0.13 的 ARIA/键盘/选择与 0.15 的拖拽。已记录为上游扩展需求(见 `ROADMAP.md` §4 与 `docs/native-package.md`) / **Not adopted** — the built-in `sidebar.files.tree` factory is a read-only presentation surface: it has no drag payloads, no selection events, no flat `:line` rows, no `role=treeitem`/`aria-level` and no render cap, so adopting it would regress the 0.13 accessibility/keyboard work and the 0.15 drag work. Recorded as an upstream API extension request.
+
+### 说明 Notes
+
+- `changesSummary` 的会话资源作用域与平台 `ui-deliverables` 的摘要路由保持同级(未声明 `@Remote({ resources })`),因为非 owner Peer 的场景还没有远程 Host 可验证;这一点与 0.14 的远程 Host 验证缺口一起记录在 ROADMAP。
+- 拖拽附件的 `prepare()` 是 pointerdown 异步预读,极快的拖动会回退成 `@` 引用文本;输入框不接受附件时投放会被平台忽略。
+
+### 测试 Tests
+
+- 223 个用例 / 11 个文件(新增 `changes` 9 例、`mention` 18 例,Remote/平台/接线用例扩展)/ 223 cases across 11 files.
+
 ## [v0.14.1] - 2026-11-28
 
 > 只加固 Host 侧入参校验与内容搜索的截断语义:Remote 形状、权限边界、`/dsh-we/api/*` 均无新增入口。版本号未提升。

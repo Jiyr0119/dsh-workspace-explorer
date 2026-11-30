@@ -81,10 +81,10 @@ built-ins → remove duplication.
 
 | # | 工作项 | 依据 | 验收 | 规模 |
 |---|---|---|---|---|
-| 1 | **复用 `sidebar.files.tree` Factory** 渲染自己的列表,用局部 `accessory` slot 放"插入引用/预览" | 该 Factory 是 root 作用域、公开可复用,`FileTreeInput` 覆盖 root/entries/expanded/onOpen/rowTriggerProps | 行外观/焦点/右键与内置树一致;删除自绘行渲染(~200 行) | M |
-| 2 | **交付物联动**:插入的引用渲染成可点击文件卡片 | `dsh-deliverable-file-references` + `ui-deliverables` 默认挂载 | 发送后引用可点开侧栏预览,不再是纯文本 | M |
-| 3 | **C3 真附件**:拖拽图片/PDF 走 `fileDrag` 变成真附件,文本仍插 `@引用` | `dsh-client-ui-file-drag` 提供 `prepare()`/`read`;输入框附件席位不变 | 拖入图片得到附件而非路径;拖回源图不产生重复附件 | M |
-| 4 | **"本轮改动"分组**:面板里显示 `workspace/changes` 的改动文件 | `dsh-workspace-changes` 在 Session 内提供摘要与逐文件对比 | 一轮对话后改动文件出现在面板顶部,可一键插入引用 | S |
+| 1 ⛔ | **复用 `sidebar.files.tree` Factory** 渲染自己的列表,用局部 `accessory` slot 放"插入引用/预览" | 该 Factory 是 root 作用域、公开可复用,`FileTreeInput` 覆盖 root/entries/expanded/onOpen/rowTriggerProps | 行外观/焦点/右键与内置树一致;删除自绘行渲染(~200 行) | M |
+| 2 ✅ | **交付物联动**:插入的引用渲染成可点击文件卡片 | `dsh-deliverable-file-references` + `ui-deliverables` 默认挂载 | 发送后引用可点开侧栏预览,不再是纯文本 | M |
+| 3 ✅ | **C3 真附件**:拖拽图片/PDF 走 `fileDrag` 变成真附件,文本仍插 `@引用` | `dsh-client-ui-file-drag` 提供 `prepare()`/`read`;输入框附件席位不变 | 拖入图片得到附件而非路径;拖回源图不产生重复附件 | M |
+| 4 ✅ | **"本轮改动"分组**:面板里显示 `workspace/changes` 的改动文件 | `dsh-workspace-changes` 在 Session 内提供摘要与逐文件对比 | 一轮对话后改动文件出现在面板顶部,可一键插入引用 | S |
 
 ### 0.16 — Agent 侧能力(有明确重复劳动才做)
 
@@ -111,6 +111,7 @@ built-ins → remove duplication.
 
 | 类别 | 事项 | 说明 |
 |---|---|---|
+| **上游 API 扩展** | `sidebar.files.tree` 若要被第三方复用,需补:行拖拽(payload 回调)、选择事件(`onOpen/onToggle` 带 event)、扁平 `:line` 行、`role=treeitem`/`aria-level`、渲染上限 | 0.15 第 1 项因此阻塞;已记录到 `docs/native-package.md` |
 | **DSH 升级节奏** | 每个 rc 发布后 24h 内跑一遍 | ①读 `docs/upgrade-guide` 与本次相关的条目;②核三件套:`engines.dsh` / `dsh.client.inject` 行名 / 槽位与 keyed key;③真机跑 smoke;④必要时发 `next` 预发布 |
 | **真机/端到端** | 补上目前缺的一环 | 用浏览器自动化走:打开 tab → 展开 → 预览 → 插入 → 右键菜单 → 编辑保存;截图对比作为视觉回归基线 |
 | **端到端缺口** | 0.13 / 0.14 均无浏览器 e2e | 两版只有单元用例 + `typecheck`/`build`,面板交互与保存流程尚未真机验证(未验证 / not yet verified) |
@@ -129,6 +130,7 @@ built-ins → remove duplication.
 | **0.12.0** | rc.5 适配 + 原生 tab | 清单/依赖对齐、macOS 拖拽区、原生右侧栏 tab、平台右键菜单、实时刷新、`@` 搜索改 ripgrep |
 | **0.13.0** | 平台收尾 | 8 种语言、快捷键命令、tab/引导页图标、按会话状态保活、ARIA tree + 键盘导航、行内省略号、大仓库渲染预算 |
 | **0.14.0** | Host 一等 Remote | `workspaceExplorer.write` / `contentSearch` 走 Typert Remote;删除全部 `/dsh-we/api/*` 与自建门禁;内容搜索改打包 ripgrep |
+| **0.15.0** | 与内置互补 | 「本轮改动」分组、引用文本规范化(可点击文件卡片)、拖拽真附件;`sidebar.files.tree` 复用因上游缺 API 延后 |
 | **0.14.1** | Remote 加固 | 方法内严格输入校验(类型/边界/体积)、内容搜索 `maxFiles` 真正终止扫描、`truncated` 语义如实 |
 
 > 发布方式:打 `vX.Y.Z` tag → GitHub Release → `publish.yml`(install → test → typecheck → 版本校验 → build → npm trusted publishing)。
@@ -140,7 +142,7 @@ built-ins → remove duplication.
 |---|---|---|
 | 0.13 ✅ | 平台收尾 | 8 语言、快捷键、tab 图标、状态保活、a11y AA、大树 60fps;真机 smoke 录制 |
 | 0.14 ✅ | Host Remote 化 | 零自定义 HTTP 路由;身份/授权/取消由网关负责;远程 Host **验证待做**(需一台远程 Host) |
-| 0.15 ⏳ | 内置互补 | 复用内置树 Factory;交付物联动;真附件;改动文件分组 |
+| 0.15 ✅ | 内置互补(第 1 项因上游 API 缺口延后) | 复用内置树 Factory;交付物联动;真附件;改动文件分组 |
 | 0.16 | Agent 侧 | 只在有数据支撑重复劳动时落地 |
 
 节奏建议:**0.13 先行**(全是低风险体验收益),`0.14` 的 spike 与 `0.13` 并行做;`0.15` 依赖 `0.14` 的通道稳定后再动,避免同时改数据层与渲染层。

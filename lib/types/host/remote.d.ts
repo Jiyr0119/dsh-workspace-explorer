@@ -44,6 +44,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         'workspace-explorer/write-failed': {
             readonly reason?: string;
         };
+        /** 宿主没有挂载 `dsh-workspace-changes`,或该事件对应的摘要已随 Session 释放。 */
+        'workspace-explorer/changes-unavailable': {
+            readonly seq?: number;
+        };
     }
 }
 /** 写入请求(客户端 → Host)。 */
@@ -94,6 +98,47 @@ export interface WorkspaceRegistryLike {
     list(): ReadonlyArray<{
         path: string;
     }>;
+}
+/** `workspaceChanges.summary()` 里的一行(结构子集,只保留客户端需要的字段)。 */
+export interface WorkspaceChangedFileLike {
+    readonly path: string;
+    readonly display: string;
+    readonly added: number;
+    readonly deleted: number;
+    readonly binary?: boolean;
+    readonly oversized?: boolean;
+}
+/** `workspaceChanges.summary()` 的返回值(结构子集)。 */
+export interface WorkspaceChangesSummaryLike {
+    readonly turn: number;
+    readonly files: readonly WorkspaceChangedFileLike[];
+    readonly total: number;
+    readonly added: number;
+    readonly deleted: number;
+}
+/**
+ * 平台 `@deepseek-ai/dsh-workspace-changes` 提供的 Host 服务(`ctx.workspaceChanges`)。
+ *
+ * 摘要与逐文件对比只在 Session 存活期间可读;本地没有该服务(组合未挂载)时
+ * 面板的「本轮改动」分组保持隐藏。
+ */
+export interface WorkspaceChangesLike {
+    summary(sessionId: string, seq: number): WorkspaceChangesSummaryLike | undefined;
+}
+/** 一条改动摘要请求(客户端 → Host)。 */
+export interface ChangesSummaryRequest {
+    /** 摘要所属 Session。 */
+    sessionId: string;
+    /** `workspace/changes` 事件的 seq(非负安全整数)。 */
+    seq: number;
+}
+/** 改动摘要结果(只带客户端渲染需要的字段)。 */
+export interface ChangesSummaryResult {
+    turn: number;
+    files: WorkspaceChangedFileLike[];
+    total: number;
+    added: number;
+    deleted: number;
 }
 /** 沙箱策略的结构子集(`ctx.sandboxPolicy`):部署级 workspace 根。 */
 export interface SandboxPolicyLike {
@@ -164,6 +209,21 @@ export declare function parseWriteRequest(raw: unknown): WriteRequest;
  */
 export declare function parseContentSearchRequest(raw: unknown): ContentSearchRequest;
 /**
+ * 校验一次改动摘要请求:Session id 非空、seq 是非负安全整数。
+ *
+ * @throws RemoteError(`workspace-explorer/bad-request`) 字段缺失或类型不对。
+ */
+export declare function parseChangesSummaryRequest(raw: unknown): ChangesSummaryRequest;
+/** 单次摘要最多返回的文件行数(与平台 `maxFiles` 默认值对齐)。 */
+export declare const CHANGES_MAX_FILES = 500;
+/**
+ * 把 Host 摘要裁剪成客户端需要的字段(逐项校验,跳过畸形行,行数有界)。
+ *
+ * 摘要本身来自可信的 Host 服务,但跨 Remote 传输后的形状仍按“只信自己校验
+ * 过的数据”处理:非字符串路径、非数字行数都不会流到界面里。
+ */
+export declare function sanitizeChangesSummary(summary: WorkspaceChangesSummaryLike | undefined, maxFiles?: number): ChangesSummaryResult | null;
+/**
  * 写入一个工作区文件(纯函数,便于单元测试)。
  *
  * 顺序:根白名单 → `resolveRel` → realpath 包含性 → 符号链接目标 → 体积上限
@@ -207,4 +267,17 @@ export declare class WorkspaceExplorerService extends TypertRemoteService {
      * @returns 命中、扫描文件数与截断标记。
      */
     contentSearch(request: ContentSearchRequest, signal: AbortSignal): Promise<ContentSearchResult>;
+    /**
+     * 读取一条 `workspace/changes` 事件对应的本轮改动摘要。
+     *
+     * Host 侧摘要由平台 `workspaceChanges` 服务在 Session 存活期间提供;没有该
+     * 服务(组合未挂载 `dsh-workspace-changes`)或事件已被释放时抛
+     * `workspace-explorer/changes-unavailable`——客户端把「本轮改动」分组按空
+     * 处理并隐藏,不当作错误展示。
+     *
+     * @param request - Session id 与该事件的 seq。
+     * @param signal - 取消信号(纯内存读,通常立即完成)。
+     * @returns 裁剪后的摘要:turn、逐文件路径/展示名/行数与总计。
+     */
+    changesSummary(request: ChangesSummaryRequest, signal: AbortSignal): Promise<ChangesSummaryResult>;
 }

@@ -12,13 +12,20 @@ import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigge
 import styles from './panel.module.css'
 import { basename, extOf, fmtSize } from './format'
 import {
-  EXPLORER_CONTRIBUTION, explorerHostFace, isInsideRoot, isNotTextCode, normalizeRoot, remoteContentSearch, remoteList,
-  remotePage, remoteSearchNames, remoteWatch, remoteWholeText, remoteWrite, setExplorerFace, setWorkspaceFilesFace,
-  workspaceFilesFace,
+  EXPLORER_CONTRIBUTION, currentFileDragFace, explorerHostFace, isNotTextCode, normalizeRoot,
+  remoteChangesSummary, remoteContentSearch, remoteList, remotePage, remoteReadBytes, remoteSearchNames, remoteWatch,
+  remoteWholeText, remoteWrite, setExplorerFace, setFileDragFace, setWorkspaceFilesFace, workspaceFilesFace,
 } from './platform'
 import { loadPanelState, savePanelState } from './panel-state'
 import type { PanelStateSnapshot } from './panel-state'
-import type { ExplorerRemoteLike, PlatformFailure, SearchHit, WorkspaceFilesFace } from './platform'
+import { attachMediaType, mentionFor } from './mention'
+import type { MentionContext } from './mention'
+import { changedRows, latestChangesAnnouncement } from './changes'
+import type { ChangedRow, SessionEventEntryLike } from './changes'
+import type {
+  ExplorerChangesPayload, ExplorerRemoteLike, FileDragFace, PlatformFailure, PreparedFileDrag, SearchHit,
+  WorkspaceFilesFace,
+} from './platform'
 
 const MARKER = 'application/x-dsh-ws-file'
 /** 实时刷新最多同时监听的目录数(超出部分仍可手动刷新,避免一次开几十条流)。 */
@@ -27,6 +34,8 @@ const MAX_DIR_WATCHES = 24
 const MAX_RENDER_ROWS = 800
 /** 每次「显示更多」增加的行数。 */
 const RENDER_ROWS_STEP = 800
+/** 真附件拖拽预读的字节上限;超过则退回 @引用(平台还有自己的上限)。 */
+const ATTACH_MAX_BYTES = 16 * 1024 * 1024
 /** 恢复会话状态时最多补读的展开目录数(避免挂载瞬间的请求尖峰)。 */
 const MAX_RESTORE_DIRS = 50
 /** 原生右侧栏 tab 的实现 id:必须是唯一值,同时是 body 注册的 key(用包名是官方惯例)。 */
@@ -97,6 +106,29 @@ interface SessionListLike {
 let sessionsList: SessionListLike | null = null
 /** 当前会话 id 读取器(uiSession.adapter.current 的 StandardSourceBinding.key)。 */
 let readCurrentSessionId: (() => string | undefined) | null = null
+/** sessions 服务的事件面(0.15:「本轮改动」订阅 workspace/changes 事件)。 */
+interface SessionEventSourceLike {
+  getSnapshot(): { readonly entries?: readonly SessionEventEntryLike[] }
+  subscribe(fn: () => void): () => void
+}
+interface SessionsEventsLike {
+  binding?(id: string): { readonly eventSource?: SessionEventSourceLike } | undefined
+}
+let sessionsEvents: SessionsEventsLike | null = null
+/** sessions 服务就绪(或重新挂载)时通知面板重挂事件订阅。 */
+const sessionsReadyListeners = new Set<() => void>()
+const notifySessionsReady = (): void => { for (const fn of sessionsReadyListeners) fn() }
+const subscribeSessionsReady = (fn: () => void): (() => void) => {
+  sessionsReadyListeners.add(fn)
+  return () => { sessionsReadyListeners.delete(fn) }
+}
+/**
+ * 正在进行的「真附件」拖拽(0.15:图片/PDF 走 fileDrag 接管拖拽载荷)。
+ *
+ * `fileDrag` 的 `start()` 会清空 dataTransfer 并只留它自己的 token,因此本插件的
+ * drop 桥不能再靠 MARKER 判断拖拽来源;这个模块级标记就是那根线。
+ */
+let activeAttachDrag: { readonly path: string; readonly rel: string; readonly name: string } | null = null
 /** 右侧栏导航面(ctx.sidebarRight,reflect 提供;旧版/未安装则 null → 隐藏预览菜单项)。 */
 interface SidebarRightLike {
   openResource(address: string, options?: unknown): void
@@ -309,6 +341,19 @@ function TabFolderSvg() {
 function GearSvg() {
   return <svg viewBox="0 0 16 16" width={13} height={13} aria-hidden="true"><path d={GEAR_D} fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" /></svg>
 }
+/** 「本轮改动」行尾的行数标记(二进制 / 过大 / +n −n)。 */
+function ChangeCounts(props: { change: ChangedRow }): React.ReactNode {
+  const { change } = props
+  if (change.binary) return <span className={C('dshwe-size')}>{tr('changes.binary')}</span>
+  if (change.oversized) return <span className={C('dshwe-size')}>{tr('changes.oversized')}</span>
+  return (
+    <>
+      <span className={C('dshwe-changes-added')}>{tr('changes.added', { n: change.added })}</span>
+      <span className={C('dshwe-changes-deleted')}>{tr('changes.deleted', { n: change.deleted })}</span>
+    </>
+  )
+}
+
 function iconFor(entry: WsEntry, open: boolean): React.ReactNode {
   if (entry.type === 'directory') return <FolderSvg open={open} />
   const meta = FILE_META[extOf(entry.name)] ?? DEFAULT_META
@@ -441,16 +486,18 @@ function rememberLexiconPaths(root: string, paths: readonly string[]): void {
   }
 }
 
-/** 目标路径 → @引用文本:相对/绝对按设置,且只在根 === 会话 cwd 时用相对路径。 */
+/**
+ * 目标路径 → `@引用` 文本。
+ *
+ * 统一走 `mention.ts` 的规范格式(0.15 项 2):相对/绝对按设置挑选,含空白
+ * 的路径写成 `@"path"`——平台 `user-text-rules` 只认这种 token,发送后的引用
+ * 才会渲染成可点击的文件卡片。
+ */
 function refTextFor(path: string, kind: 'file' | 'directory'): string {
-  const root = getEffectiveRoot()
-  const useRel = cfg.refStyle === 'relative'
-    && root !== null
-    && activeCwd !== null
-    && normalizeRoot(root) === normalizeRoot(activeCwd)
-    && isInsideRoot(root, path)
-  const ref = useRel && root !== null ? path.slice(normalizeRoot(root).length + 1) : path
-  return kind === 'directory' ? `@${ref}/` : `@${ref}`
+  return mentionFor(
+    { root: getEffectiveRoot(), cwd: activeCwd, refStyle: cfg.refStyle },
+    { path, kind },
+  )
 }
 
 /**
@@ -575,7 +622,7 @@ function SettingsView() {
 function Panel(props: {
   useWorkspaces: (selector: (s: unknown) => unknown) => unknown
   useSessions: (selector: (s: unknown) => unknown) => unknown
-  onDraggingChange: (v: 'file' | 'dir' | null) => void
+  onDraggingChange: (v: 'file' | 'dir' | 'attach' | null) => void
   /** 平台菜单绑定(GlobalStandardProps 注入;旧组合没有则退化为无右键菜单)。 */
   useContextMenu?: UseContextMenuLike
   /** 原生 tab 形态:铺满侧栏内容区,不画浮层的关闭按钮/宽度动画。 */
@@ -760,6 +807,62 @@ function Panel(props: {
     Object.keys(expanded).forEach((rel) => { if (rel !== '') void loadDir(root, rel) })
   }
 
+  // ---------- 0.15 项 4:本轮改动(平台 workspace/changes 事件 + 摘要) ----------
+  // 事件来自 Session 事件窗口(`sessions.binding(id).eventSource`),摘要经本插件的
+  // `workspaceExplorer.changesSummary` Remote 取回(Host 侧 workspaceChanges 服务)。
+  // 读不到摘要(组合没挂载 dsh-workspace-changes / Session 已释放)时按空处理并隐藏。
+  const [changes, setChanges] = useState<{ seq: number; turn: number; summary: ExplorerChangesPayload | null } | null>(null)
+  const [changesOpen, setChangesOpen] = useState(true)
+  useEffect(() => {
+    let source: SessionEventSourceLike | undefined
+    let offSource: (() => void) | null = null
+    const read = (): void => {
+      const announcement = source === undefined
+        ? null
+        : latestChangesAnnouncement(source.getSnapshot().entries ?? [])
+      setChanges((prev) => {
+        if (announcement === null) return prev === null ? prev : null
+        if (prev !== null && prev.seq === announcement.seq) return prev
+        return { seq: announcement.seq, turn: announcement.turn, summary: null }
+      })
+    }
+    // Session binding 在会话首次打开后才存在,services 也可能晚于面板挂载就绪:
+    // 两者变化时都重新挂载事件订阅。
+    const attach = (): void => {
+      const next = sessionId === undefined ? undefined : sessionsEvents?.binding?.(sessionId)?.eventSource
+      if (next === source) { read(); return }
+      offSource?.()
+      offSource = null
+      source = next
+      if (source === undefined) { setChanges(null); return }
+      read()
+      offSource = source.subscribe(read)
+    }
+    attach()
+    const offReady = subscribeSessionsReady(attach)
+    const offList = sessionsList?.subscribe(attach) ?? (() => {})
+    return () => {
+      offReady()
+      offList()
+      offSource?.()
+    }
+  }, [sessionId])
+  useEffect(() => {
+    if (changes === null || sessionId === undefined) return
+    const seq = changes.seq
+    const ctl = new AbortController()
+    void remoteChangesSummary({ sessionId, seq }, ctl.signal).then((result) => {
+      if (ctl.signal.aborted) return
+      setChanges((prev) => (prev === null || prev.seq !== seq
+        ? prev
+        : { ...prev, summary: result.ok ? result.summary : null }))
+    })
+    return () => ctl.abort()
+    // 只在 seq 变化时重新取摘要;turn 只是展示用。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changes?.seq, sessionId])
+  const changeRows = changedRows(changes?.summary ?? null, root)
+
   // ---------- C1 实时刷新:平台目录变化流 ----------
   // 展开中的目录(含根)各订阅一个 `workspaceFiles.changes` 流,失效时防抖重载该层。
   // 监听器按绝对路径增量维护(展开/收起只增删差异项,不整批重建),总量设上限;
@@ -819,18 +922,11 @@ function Panel(props: {
     }
     dirWatchers.current.clear()
   }, [])
-  const refPath = (entry: WsEntry): string => (c.refStyle === 'relative' && root === cwd) ? entry.rel : entry.path
-  /** 生成 @引用 文本:目录带 / 后缀,文件带扩展名 */
-  const refAt = (entry: WsEntry): string => entry.type === 'directory' ? `@${refPath(entry)}/` : `@${refPath(entry)}`
+  /** 引用格式化的上下文:根目录 / 当前 Session cwd / 引用风格(0.15 项 2)。 */
+  const mentionContext = (): MentionContext => ({ root, cwd: effectiveCwd, refStyle: c.refStyle })
+  /** 生成规范 `@引用` 文本(目录带 / 后缀;含空白路径自动加引号)。 */
+  const refAt = (entry: WsEntry): string => mentionFor(mentionContext(), { path: entry.path, rel: entry.rel, kind: entry.type })
   const insertMarker = (entry: WsEntry): void => { getBridge()?.insert(refAt(entry)) }
-
-  // 统一的 @引用格式化:供 @ 触发源和面板共用
-  // file.rel = 相对路径, file.path = 绝对路径, file.type = 'directory' | 'file'
-  const formatAtRef = (rel: string, absPath: string, type: 'directory' | 'file'): string => {
-    const useRel = c.refStyle === 'relative' && root === cwd
-    const p = useRel ? rel : absPath
-    return type === 'directory' ? `@${p}/` : `@${p}`
-  }
 
   // 分页预览:按行加载第 page 页(每页 c.peekLines 行)
   const loadPreviewPage = useCallback(async (entry: WsEntry, page: number, keepMode = false): Promise<void> => {
@@ -995,12 +1091,78 @@ function Panel(props: {
     setPreview((prev) => prev ? { ...prev, mode: 'preview', editContent: '', dirty: false, saveError: null } : prev)
   }
 
-  // 拖拽:文件 → 引用标记;目录 → 目录树文本(落点处异步生成)
+  // ---------- 0.15 项 3:图片/PDF 拖拽 → 真附件;其余仍拖 @引用 ----------
+  // `fileDrag.actions.prepare()` 是异步的,而 `dragstart` 里必须同步写入
+  // dataTransfer,因此按平台约定在 pointerdown(主键)时预读字节并 prepare;
+  // dragstart 时若已就绪就交给平台 `start()`(它负责 token + DownloadURL)。
+  // 未就绪/通道缺失/读取失败 → 退回 0.14 的 @引用 文本拖拽。
+  const attachDrag = useRef<{ key: string; ctl: AbortController; prepared: PreparedFileDrag | null; started: boolean } | null>(null)
+  const releaseAttachDrag = (): void => {
+    const record = attachDrag.current
+    attachDrag.current = null
+    if (record === null) return
+    record.ctl.abort()
+    // 已 start 的传输也要 release:平台在 dragend/drop 之后用它回收 blob URL。
+    record.prepared?.release()
+  }
+  const prepareAttachDrag = (entry: WsEntry): void => {
+    if (entry.type !== 'file') return
+    const mediaType = attachMediaType(entry.name)
+    const face = currentFileDragFace()
+    // readBytes 按绝对路径 + Session 身份读取(允许工作区外的文件),因此这里
+    // 只要求有 Session,不要求面板根 === 会话 cwd(工作区下拉切走后仍可拖附件)。
+    const readSessionId = sessionId ?? readCurrentSessionId?.()
+    if (mediaType === undefined || face === null || readSessionId === undefined) return
+    if (typeof workspaceFilesFace()?.readBytes !== 'function') return
+    releaseAttachDrag()
+    const ctl = new AbortController()
+    const record: { key: string; ctl: AbortController; prepared: PreparedFileDrag | null; started: boolean } = {
+      key: entry.path, ctl, prepared: null, started: false,
+    }
+    attachDrag.current = record
+    void remoteReadBytes(readSessionId, entry.path, ATTACH_MAX_BYTES, ctl.signal).then((bytes) => {
+      if (!bytes.ok || ctl.signal.aborted || attachDrag.current !== record) return
+      // 复制成独立 ArrayBuffer:Blob 不接受 SharedArrayBuffer 视图。
+      const buffer = bytes.data.buffer instanceof ArrayBuffer
+        ? bytes.data.buffer.slice(bytes.data.byteOffset, bytes.data.byteOffset + bytes.data.byteLength)
+        : new Uint8Array(bytes.data).buffer
+      const blob = new Blob([buffer], { type: mediaType })
+      return face.actions.prepare({ kind: 'blob', blob, name: entry.name, mediaType }, ctl.signal).then((prepared) => {
+        if (ctl.signal.aborted || attachDrag.current !== record) {
+          prepared.release()
+          return
+        }
+        record.prepared = prepared
+      })
+    }).catch(() => {
+      // 读取/准备失败:静默退回 @引用(不打断拖拽)
+    })
+  }
+  // 面板卸载时回收尚未开始的准备,避免 blob URL 泄漏。
+  useEffect(() => () => { releaseAttachDrag() }, [])
+
+  // 拖拽:附件类型交给 fileDrag;其余文件 → @引用,目录 → 目录树文本(落点处异步生成)
   const onDragStart = (ev: React.DragEvent, entry: WsEntry): void => {
+    activeAttachDrag = null
+    const record = attachDrag.current
+    if (record !== null && record.key === entry.path && record.prepared !== null) {
+      const started = record.prepared.start(ev.dataTransfer, ev.currentTarget as HTMLElement)
+      if (started) {
+        record.started = true
+        activeAttachDrag = { path: entry.path, rel: entry.rel, name: entry.name }
+        ev.dataTransfer.effectAllowed = 'copy'
+        props.onDraggingChange('attach')
+        return
+      }
+    }
     ev.dataTransfer.setData('text/plain', entry.type === 'directory' ? entry.name : refAt(entry))
-    ev.dataTransfer.setData(MARKER, JSON.stringify({ root, rel: entry.rel, name: entry.name, type: entry.type }))
+    ev.dataTransfer.setData(MARKER, JSON.stringify({ root, rel: entry.rel, path: entry.path, name: entry.name, type: entry.type }))
     ev.dataTransfer.effectAllowed = 'copy'
     props.onDraggingChange(entry.type === 'directory' ? 'dir' : 'file')
+  }
+  const onDragFinish = (): void => {
+    activeAttachDrag = null
+    releaseAttachDrag()
   }
 
   const addWorkspace = async (): Promise<void> => {
@@ -1150,6 +1312,9 @@ function Panel(props: {
   }
   // 行点击:Shift 扩展选择区间,⌘/Ctrl 切换选择;普通点击保持原行为(目录展开 / 文件插入引用)
   const onRowClick = (ev: React.MouseEvent, entry: WsEntry): void => {
+    // 普通点击(未开始拖拽)时回收 pointerdown 预读的附件准备:否则一张图片
+    // 被点一次就会留下一个 blob URL,直到下一次 pointerdown/卸载。
+    if (attachDrag.current !== null && !attachDrag.current.started) releaseAttachDrag()
     const isDir = entry.type === 'directory'
     if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
       ev.preventDefault()
@@ -1212,14 +1377,25 @@ function Panel(props: {
    * 键盘可导航的行集合,**必须与本次真正渲染出来的行一致**(渲染有 800 行预算):
    * 若用未截断的可见行做导航,End/↓ 会把焦点指向从未渲染的行,焦点停住且树失去 tab 停靠点。
    */
-  interface NavRow { key: string; rel: string; type: 'directory' | 'file'; line?: number; depth: number }
+  interface NavRow { key: string; rel: string; type: 'directory' | 'file' | 'group'; line?: number; depth: number }
   const searchMode = q !== ''
+  /** 「本轮改动」分组头 + 展开后的改动行(渲染顺序与 navRows 必须一致)。 */
+  const changeGroupKey = 'group:changes'
+  const changeGroupRows: NavRow[] = (!searchMode && changeRows.length > 0)
+    ? [
+      { key: changeGroupKey, rel: '', type: 'group', depth: 0 },
+      ...(changesOpen
+        ? changeRows.map((row) => ({ key: row.key, rel: row.rel, type: 'file' as const, depth: 1 }))
+        : []),
+    ]
+    : []
   const navRows: NavRow[] = (() => {
     if (!searchMode) {
-      return visibleRows.slice(0, renderCap).map((entry) => ({
+      const treeRows = visibleRows.slice(0, renderCap).map((entry) => ({
         key: entry.rel, rel: entry.rel, type: entry.type,
         depth: Math.max(0, entry.rel.split('/').length - 1),
       }))
+      return [...changeGroupRows, ...treeRows]
     }
     const rows: NavRow[] = []
     for (const entry of visibleRows.slice(0, renderCap)) {
@@ -1290,14 +1466,27 @@ function Panel(props: {
       case 'Home': moveTo(0); break
       case 'End': moveTo(rows.length - 1); break
       case 'ArrowRight':
+        if (searchMode) return
+        // 「本轮改动」分组:→ 展开,已展开则进入第一行
+        if (current?.type === 'group') {
+          ev.preventDefault()
+          if (!changesOpen) setChangesOpen(true)
+          else focusRow(rows[index + 1]?.key ?? current.key)
+          break
+        }
         // 只在目录树模式下展开/进入详情;搜索结果里 → 不做额外动作
-        if (searchMode || current?.type !== 'directory') return
+        if (current?.type !== 'directory') return
         ev.preventDefault()
         if (!expanded[current.rel]) toggle(current.rel)
         else focusRow(rows[index + 1]?.key ?? current.key)
         break
       case 'ArrowLeft': {
         if (searchMode) return
+        // 「本轮改动」分组:← 收起
+        if (current?.type === 'group') {
+          if (changesOpen) { ev.preventDefault(); setChangesOpen(false) }
+          break
+        }
         if (current?.type === 'directory' && expanded[current.rel]) {
           ev.preventDefault()
           toggle(current.rel)
@@ -1322,23 +1511,26 @@ function Panel(props: {
     contextMenusSvc.open(target, { x: rect.left, y: rect.bottom })
   }
 
-  const rowFor = (entry: WsEntry, depth: number, isExp: boolean): React.ReactNode => {
+  const rowFor = (entry: WsEntry, depth: number, isExp: boolean, extra?: { navKey?: string; change?: ChangedRow }): React.ReactNode => {
     const isDir = entry.type === 'directory'
+    const navKey = extra?.navKey ?? entry.rel
     const isSel = selected.has(entry.rel)
     const isPreviewActive = preview?.entry.rel === entry.rel
     return (
-      <div key={entry.rel} role="treeitem" {...rowTrigger(entry, entry.rel)}
+      <div key={navKey} role="treeitem" {...rowTrigger(entry, navKey)}
         aria-level={depth + 1}
         aria-expanded={isDir ? isExp : undefined}
         aria-selected={isSel}
         aria-current={isPreviewActive ? 'true' : undefined}
-        data-nav-key={entry.rel}
-        onFocus={() => setFocusedKey(entry.rel)}
+        data-nav-key={navKey}
+        onFocus={() => setFocusedKey(navKey)}
         className={C('dshwe-row') + (isDir ? ` ${C('dshwe-row-dir')}` : ` ${C('dshwe-row-file')}`) + (isSel ? ` ${C('dshwe-row-sel')}` : '') + (isPreviewActive ? ` ${C('dshwe-row-active')}` : '')}
         style={{ paddingLeft: 10 + depth * 16 }}
         title={entry.path + (isDir ? '' : ` · ${tr('row.tip')}`)}
         draggable
+        onPointerDown={(ev) => { if (ev.button === 0) prepareAttachDrag(entry) }}
         onDragStart={(ev) => onDragStart(ev, entry)}
+        onDragEnd={onDragFinish}
         onClick={(ev) => onRowClick(ev, entry)}>
         <span className={C('dshwe-chev-slot')} aria-hidden="true">{isDir ? <ChevronSvg open={isExp} /> : null}</span>
         {!isDir ? (
@@ -1355,11 +1547,12 @@ function Panel(props: {
         ) : null}
         {iconFor(entry, isExp)}
         <span className={C('dshwe-name')}>{entry.name}</span>
+        {extra?.change !== undefined ? <ChangeCounts change={extra.change} /> : null}
         {!isDir && c.showSize && entry.size != null ? <span className={C('dshwe-size')}>{fmtSize(entry.size)}</span> : null}
         {!isDir && isPreviewActive ? <span className={C('dshwe-row-preview-dot')} /> : null}
         {contextMenusSvc !== null ? (
           <span role="presentation" aria-hidden="true" className={C('dshwe-row-menu')} title={tr('row.menu')}
-            onClick={(ev) => openRowMenu(entry, ev, entry.rel)}>⋯</span>
+            onClick={(ev) => openRowMenu(entry, ev, navKey)}>⋯</span>
         ) : null}
       </div>
     )
@@ -1414,6 +1607,7 @@ function Panel(props: {
         title={entry.path + ` · L${hit.line} · ${tr('row.tip')}`}
         draggable
         onDragStart={(ev) => onDragStart(ev, entry)}
+        onDragEnd={onDragFinish}
         onClick={() => insertMarker(entry)}>
         <span className={C('dshwe-chev-slot')} aria-hidden="true" />
         {iconFor(entry, false)}
@@ -1430,6 +1624,43 @@ function Panel(props: {
         </span>
       </div>
     )
+  }
+
+  /**
+   * 「本轮改动」分组(0.15 项 4):在根目录列表之前折叠展示本 turn 改动的文件。
+   * 行与普通行完全同构(同一份 `rowFor`:预览按钮、右键菜单、拖拽、插入引用),
+   * 只是 key 用 `change:` 前缀、行尾换成 +n/−n。没有改动时整组隐藏。
+   */
+  const renderChangeGroup = (): React.ReactNode => {
+    if (changeRows.length === 0) return null
+    let added = 0
+    let deleted = 0
+    for (const row of changeRows) { added += row.added; deleted += row.deleted }
+    const toggleGroup = (): void => setChangesOpen((value) => !value)
+    const header = (
+      <div key={changeGroupKey} role="treeitem" aria-level={1} aria-expanded={changesOpen}
+        tabIndex={focusKey === changeGroupKey ? 0 : -1}
+        data-nav-key={changeGroupKey}
+        onFocus={() => setFocusedKey(changeGroupKey)}
+        onClick={toggleGroup}
+        onKeyDown={(ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggleGroup() }
+        }}
+        className={C('dshwe-changes-head')}
+        title={`${tr('changes.title')} · ${String(changes?.turn ?? 0)}`}>
+        <span className={C('dshwe-chev-slot')} aria-hidden="true"><ChevronSvg open={changesOpen} /></span>
+        <span className={C('dshwe-name')}>{tr('changes.title')}</span>
+        <span className={C('dshwe-size')}>{tr('changes.files', { n: changeRows.length })}</span>
+        <span className={C('dshwe-changes-added')}>{tr('changes.added', { n: added })}</span>
+        <span className={C('dshwe-changes-deleted')}>{tr('changes.deleted', { n: deleted })}</span>
+      </div>
+    )
+    if (!changesOpen) return header
+    const rows = changeRows.map((row) => rowFor(
+      { name: row.name, type: 'file', path: row.path, rel: row.rel, size: null },
+      1, false, { navKey: row.key, change: row },
+    ))
+    return <>{header}<div key={`${changeGroupKey}:rows`} role="group" className={C('dshwe-changes-body')}>{rows}</div></>
   }
 
   let body: React.ReactNode
@@ -1469,7 +1700,7 @@ function Panel(props: {
       </div>
     )
   } else {
-    body = <>{renderTree('', 0)}</>
+    body = <>{renderChangeGroup()}{renderTree('', 0)}</>
   }
 
   const options: Array<{ value: string; label: string }> = []
@@ -1674,14 +1905,14 @@ interface TabBodyProps {
  * 与浮层共用 `Panel` 与拖拽桥;尺寸/关闭由平台侧栏负责,这里只负责内容与投放接管。
  */
 function TabBody(props: TabBodyProps) {
-  const [dragKind, setDragKind] = useState<'file' | 'dir' | null>(null)
+  const [dragKind, setDragKind] = useState<'file' | 'dir' | 'attach' | null>(null)
   useDragBridge(setDragKind)
   return (
     <div className={C('dshwe-tabwrap')}>
       {dragKind !== null ? (
         <div className={C('dshwe-hint')}><div className={C('dshwe-hint-chip')}>
           <svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true"><path d="M8 3.5v6M5.7 7.2L8 9.5l2.3-2.3M3.5 12.5h9" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" /></svg>
-          {dragKind === 'dir' ? tr('drop.hint.dir') : tr('drop.hint')}
+          {dragKind === 'dir' ? tr('drop.hint.dir') : dragKind === 'attach' ? tr('drop.hint.attach') : tr('drop.hint')}
         </div></div>
       ) : null}
       <Panel
@@ -1699,27 +1930,56 @@ function TabBody(props: TabBodyProps) {
 // ---------- 弹窗根:浮动面板,位于顶部 header 与输入框之间,带展开/收起动画 ----------
 /** 拖拽桥:面板行把 MARKER 数据放进 dataTransfer,这里在 document 上接管投放。
  *  浮层形态与原生 tab 形态共用同一实现,两种入口都能把文件引用送进 composer。 */
-function useDragBridge(setDragKind: (v: 'file' | 'dir' | null) => void): void {
+function useDragBridge(setDragKind: (v: 'file' | 'dir' | 'attach' | null) => void): void {
   useEffect(() => {
     const hasMarker = (e: DragEvent): boolean => !!e.dataTransfer && Array.from(e.dataTransfer.types ?? []).includes(MARKER)
-    const readPayload = (e: DragEvent): { root?: string; rel?: string; name?: string; type?: string } | null => {
+    type DropPayload = { root?: string; rel?: string; path?: string; name?: string; type?: string }
+    const readPayload = (e: DragEvent): DropPayload | null => {
       const raw = e.dataTransfer?.getData(MARKER) ?? ''
-      try { return raw ? JSON.parse(raw) as { root?: string; rel?: string; name?: string; type?: string } : null } catch { return null }
+      try { return raw ? JSON.parse(raw) as DropPayload : null } catch { return null }
     }
-    const onDragOver = (e: DragEvent): void => { if (!hasMarker(e)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy' }
-    const insertRef = (payload: { root?: string; rel?: string; type?: string }): void => {
+    const overComposer = (e: DragEvent): boolean => e.target instanceof Element && e.target.closest('[data-composer-card]') !== null
+    const insertRef = (payload: DropPayload): void => {
       const b = getBridge()
-      if (!b || !payload.rel) {
+      // Tree rows carry both; changed-file rows (outside the root) carry `path` only.
+      const absPath = payload.path ?? (payload.rel === undefined ? undefined : (getEffectiveRoot() === null
+        ? payload.rel
+        : `${(getEffectiveRoot() ?? '').replace(/\/+$/, '')}/${payload.rel}`))
+      if (!b || absPath === undefined || absPath === '') {
         console.warn('[dsh-workspace-explorer] drop: bridge not set, cannot insert reference')
         return
       }
-      const root = payload.root ?? getEffectiveRoot()
-      const useRel = cfg.refStyle === 'relative' && root !== null && root === activeCwd
-      const absPath = root ? `${root.replace(/\/+$/, '')}/${payload.rel}` : payload.rel
-      const p = useRel ? payload.rel : absPath
-      b.insert(payload.type === 'directory' ? `@${p}/` : `@${p}`)
+      b.insert(mentionFor(
+        { root: getEffectiveRoot(), cwd: activeCwd, refStyle: cfg.refStyle },
+        { path: absPath, rel: payload.rel, kind: payload.type === 'directory' ? 'directory' : 'file' },
+      ))
+    }
+    const onDragOver = (e: DragEvent): void => {
+      // 真附件拖拽:composer 自己的 drop 处理器负责落点,这里不抢;其它落点按文本处理。
+      if (activeAttachDrag !== null) {
+        if (overComposer(e)) return
+        e.preventDefault()
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+        return
+      }
+      if (!hasMarker(e)) return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
     }
     const onDrop = (e: DragEvent): void => {
+      // 真附件拖拽:落在 composer 上由附件通道接管(它会 fileDrag.read);
+      // 落在别处保持 0.14 行为——插入 @引用。
+      if (activeAttachDrag !== null) {
+        const payload = activeAttachDrag
+        activeAttachDrag = null
+        if (!overComposer(e)) {
+          e.preventDefault()
+          e.stopPropagation()
+          insertRef({ path: payload.path, rel: payload.rel, type: 'file' })
+        }
+        setDragKind(null)
+        return
+      }
       if (!hasMarker(e)) return
       const payload = readPayload(e)
       if (payload === null) return
@@ -1730,7 +1990,10 @@ function useDragBridge(setDragKind: (v: 'file' | 'dir' | null) => void): void {
       e.preventDefault(); e.stopPropagation(); setDragKind(null)
       insertRef(payload)
     }
-    const onDragEnd = (): void => setDragKind(null)
+    const onDragEnd = (): void => {
+      activeAttachDrag = null
+      setDragKind(null)
+    }
     document.addEventListener('dragover', onDragOver, true)
     document.addEventListener('drop', onDrop, true)
     document.addEventListener('dragend', onDragEnd)
@@ -1795,7 +2058,7 @@ function OverlaySurface(props: {
 }) {
   const { on, shown, closing, width } = props
   const [rect, setRect] = useState({ top: 48, height: 480 })
-  const [dragKind, setDragKind] = useState<'file' | 'dir' | null>(null)
+  const [dragKind, setDragKind] = useState<'file' | 'dir' | 'attach' | null>(null)
   useDragBridge(setDragKind)
   // Esc 关闭弹窗
   useEffect(() => {
@@ -1817,7 +2080,7 @@ function OverlaySurface(props: {
   }, [])
   return (
     <div className={C('dshwe-layer')}>
-      {dragKind !== null ? <div className={C('dshwe-hint')}><div className={C('dshwe-hint-chip')}><svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true"><path d="M8 3.5v6M5.7 7.2L8 9.5l2.3-2.3M3.5 12.5h9" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" /></svg>{dragKind === 'dir' ? tr('drop.hint.dir') : tr('drop.hint')}</div></div> : null}
+      {dragKind !== null ? <div className={C('dshwe-hint')}><div className={C('dshwe-hint-chip')}><svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true"><path d="M8 3.5v6M5.7 7.2L8 9.5l2.3-2.3M3.5 12.5h9" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" /></svg>{dragKind === 'dir' ? tr('drop.hint.dir') : dragKind === 'attach' ? tr('drop.hint.attach') : tr('drop.hint')}</div></div> : null}
       {on || closing ? (
         <div className={C('dshwe-popup') + (shown ? ` ${C('dshwe-popup-on')}` : '')}
           data-window-drag-exclude="true"
@@ -2033,7 +2296,9 @@ function applyImpl(ctx: CtxLike): void {
       if (sessions === undefined) return
       const currentId = (): string | undefined => current?.getSnapshot?.()?.key
       sessionsList = sessions.list
+      sessionsEvents = sessions as unknown as SessionsEventsLike
       readCurrentSessionId = currentId
+      notifySessionsReady()
       const update = (): void => {
         const snap = sessions.list.getSnapshot()
         const id = currentId()
@@ -2055,6 +2320,7 @@ function applyImpl(ctx: CtxLike): void {
       return () => {
         disposeList()
         if (disposeCurrent !== undefined) disposeCurrent()
+        if (sessionsEvents === (sessions as unknown as SessionsEventsLike)) sessionsEvents = null
       }
     })
   } catch {
@@ -2361,6 +2627,21 @@ function applyImpl(ctx: CtxLike): void {
     // conversation 服务不可用时静默忽略
   }
 
+  // ---------- 附件通道(ctx.fileDrag,0.15 项 3:图片/PDF 拖拽成真附件) ----------
+  // 组合未挂载 dsh-client-ui-file-drag 时该服务不存在:拖拽继续按 0.14 的
+  // @引用 文本处理(不报错、不阻塞)。
+  try {
+    ctx.inject(['fileDrag'], (scope) => {
+      const fileDrag = (scope as unknown as { fileDrag?: FileDragFace }).fileDrag
+      if (fileDrag === undefined || typeof fileDrag.actions?.prepare !== 'function') return
+      setFileDragFace(fileDrag)
+      console.info('[dsh-workspace-explorer] fileDrag available; image/PDF drags attach real files')
+      return () => setFileDragFace(null)
+    })
+  } catch {
+    // 组合未挂载附件通道:拖拽退化 @引用
+  }
+
   // ---------- 注册 @ 触发源:工作区文件搜索(@纯文本引用) ----------
   // inputTriggers 由 @deepseek-ai/dsh-client-ui-input-trigger 在独立 fiber 上提供(非 root),
   // 直接 ctx.inputTriggers 会抛 "cannot get property inputTriggers without inject"。
@@ -2415,17 +2696,21 @@ function applyImpl(ctx: CtxLike): void {
           },
 
           onPick(pick) {
-            // 统一格式:与面板 refAt 一致 — @前缀 + 尊重 refStyle 设置
+            // 统一格式:与面板 refAt 共用 mention.ts 的规范语法(0.15 项 2):
+            // 含空白的路径写成 @"path",目录保留结尾 /,这样平台 user-text
+            // 规则能在发送后把它渲染成可点击的文件卡片。
             const desc = pick.candidate.description ?? pick.candidate.name
             const isDir = desc.endsWith('/')
             const rel = isDir ? desc.slice(0, -1) : desc
             const root = getEffectiveRoot()
             // 绝对路径按根目录现拼(平台搜索结果都带工作区相对路径)
             const absPath = root !== null ? `${normalizeRoot(root)}/${rel}` : rel
-            const useRel = cfg.refStyle === 'relative' && root !== null && root === activeCwd
-            const p = useRel ? rel : absPath
-            console.debug('[dsh-workspace-explorer] @ onPick:', isDir ? `@${p}/` : `@${p}`)
-            return { text: isDir ? `@${p}/` : `@${p}` }
+            const text = mentionFor(
+              { root, cwd: activeCwd, refStyle: cfg.refStyle },
+              { path: absPath, rel, kind: isDir ? 'directory' : 'file' },
+            )
+            console.debug('[dsh-workspace-explorer] @ onPick:', text)
+            return { text }
           },
 
           lexicon(_session) {

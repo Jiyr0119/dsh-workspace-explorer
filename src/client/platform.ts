@@ -20,7 +20,9 @@
  * @module @deepseek-ai/dsh-workspace-explorer/client/platform
  */
 import type {
+  WorkspaceByteReadOptions,
   WorkspaceDirectoryListing,
+  WorkspaceFileBytes,
   WorkspaceFileSearchRequest,
   WorkspaceFileSearchResult,
   WorkspaceFileStat,
@@ -43,9 +45,27 @@ export type RemoteResultLike<T> =
 export interface WorkspaceFilesFace {
   list(sessionId: string, path: string, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceDirectoryListing>>
   read(sessionId: string, path: string, range: { offset?: number; limit?: number }, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileText>>
+  /**
+   * 二进制读(0.2.2 生成产物里的 `readBytes`):拖拽真附件时取原始字节。
+   * 旧组合可能没有该方法,调用方必须 feature-detect。
+   */
+  readBytes?(sessionId: string, path: string, options: WorkspaceByteReadOptions, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileBytes>>
   stat(sessionId: string, path: string, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileStat>>
   search(sessionId: string, request: WorkspaceFileSearchRequest, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileSearchResult>>
   changes(sessionId: string, path: string, signal?: AbortSignal): AsyncIterable<WorkspaceFileWatchFrame>
+}
+
+/** 一次二进制读的结果(面板侧结构子集)。 */
+export interface PlatformBytes {
+  ok: true
+  /** 原始字节(平台可能按页返回;调用方按 `eof` 判定完整性)。 */
+  data: Uint8Array
+  /** 完整文件的大小(平台报告时)。 */
+  size: number | null
+  /** 真实绝对路径(符号链接已解析)。 */
+  absolutePath: string | null
+  /** 是否已读到文件末尾。 */
+  eof: boolean
 }
 
 /** 一行目录条目(与面板内 `WsEntry` 字段一致,可直接赋值)。 */
@@ -305,6 +325,45 @@ export async function remoteWholeText(
   return { ok: true, text }
 }
 
+/**
+ * 读一个文件的原始字节(拖拽真附件用)。
+ *
+ * 只读一次完整文件(平台按自身 `maxFileBytes` 上限拒绝超限);返回前要求
+ * `eof` 为真,否则按超限处理——绝不把半份字节当附件。
+ * 平台面不可用 / 该组合没有 `readBytes` 时返回 `no-remote`,调用方退回
+ * `@引用` 文本(0.14 行为)。
+ */
+export async function remoteReadBytes(
+  sessionId: string,
+  absPath: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<PlatformBytes | PlatformFailure> {
+  const current = face
+  if (current === null) return { ok: false, code: 'no-remote', error: 'no-remote' }
+  if (typeof current.readBytes !== 'function') return { ok: false, code: 'no-binary-face', error: 'no-binary-face' }
+  try {
+    const result = await current.readBytes(sessionId, absPath, {}, signal)
+    if (!result.ok) return failureOf(result.error, 'read-failed')
+    const value = result.value
+    const size = typeof value.bytes === 'number' ? value.bytes : null
+    if (size !== null && size > maxBytes) return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
+    if (value.eof !== true) return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
+    const data = value.data
+    if (!(data instanceof Uint8Array)) return { ok: false, code: 'bad-response', error: 'bad-response' }
+    if (data.byteLength > maxBytes) return { ok: false, code: 'workspace-file/too-large', error: 'too-large' }
+    return {
+      ok: true,
+      data,
+      size,
+      absolutePath: typeof value.absolutePath === 'string' && value.absolutePath !== '' ? value.absolutePath : null,
+      eof: true,
+    }
+  } catch (err) {
+    return { ok: false, code: 'local-error', error: String((err as Error)?.message ?? err) }
+  }
+}
+
 /** 按名称/路径搜索工作区条目(平台面走 ripgrep,支持 .gitignore 与排除规则)。 */
 export async function remoteSearchNames(
   sessionId: string,
@@ -457,10 +516,38 @@ export interface ExplorerContentSearchResult extends ExplorerContentSearchPayloa
   ok: true
 }
 
+/** `changesSummary` 的请求:Session id + `workspace/changes` 事件的 seq。 */
+export interface ExplorerChangesRequest {
+  sessionId: string
+  /** 事件 seq(正整数/零)。 */
+  seq: number
+}
+
+/** Host 侧 `workspaceChanges.summary()` 的一行(结构子集,只带客户端需要的字段)。 */
+export interface ExplorerChangedFile {
+  path: string
+  display: string
+  added: number
+  deleted: number
+  binary?: boolean
+  oversized?: boolean
+}
+
+/** `changesSummary` 的 wire 结果(与 `WorkspaceChangesSummary` 的客户端子集同形)。 */
+export interface ExplorerChangesPayload {
+  turn: number
+  files: ExplorerChangedFile[]
+  total: number
+  added: number
+  deleted: number
+}
+
 /** `workspaceExplorer` 命名空间的结构子集(客户端 Remote 面)。 */
 export interface ExplorerFace {
   write(request: ExplorerWriteRequest, signal?: AbortSignal): Promise<RemoteResultLike<ExplorerWriteResult>>
   contentSearch(request: ExplorerSearchRequest, signal?: AbortSignal): Promise<RemoteResultLike<ExplorerContentSearchPayload>>
+  /** 可能缺失:旧 Host 组合没有这个方法,调用方按 no-remote 处理。 */
+  changesSummary?(request: ExplorerChangesRequest, signal?: AbortSignal): Promise<RemoteResultLike<ExplorerChangesPayload>>
 }
 
 /** 客户端挂载面:`ctx.remote` 上我们用到的最小形状。 */
@@ -603,6 +690,46 @@ const SEARCH_RESULT_CODEC = strictCodec<ExplorerContentSearchPayload>(
   },
 )
 
+/** changesSummary 请求 codec。 */
+const CHANGES_REQUEST_CODEC = strictCodec<ExplorerChangesRequest>(
+  `${PACKAGE_NAME}#workspaceExplorer/changesSummary:request`,
+  (value) => {
+    const raw = asRecord(value, 'changesSummary.request')
+    const seq = raw.seq
+    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) {
+      throw new TypeError('changesSummary.request.seq must be a finite non-negative integer')
+    }
+    return { sessionId: asString(raw.sessionId, 'changesSummary.request.sessionId'), seq }
+  },
+  'the Session and the workspace/changes event sequence whose summary is requested.',
+)
+
+/** changesSummary 结果 codec。 */
+const CHANGES_RESULT_CODEC = strictCodec<ExplorerChangesPayload>(
+  `${PACKAGE_NAME}#workspaceExplorer/changesSummary:result`,
+  (value) => {
+    const raw = asRecord(value, 'changesSummary.result')
+    const files = Array.isArray(raw.files) ? raw.files.map((file) => {
+      const entry = asRecord(file, 'changesSummary.result.files[]')
+      return {
+        path: asString(entry.path, 'changed.path'),
+        display: asString(entry.display, 'changed.display'),
+        added: Number(entry.added ?? 0),
+        deleted: Number(entry.deleted ?? 0),
+        ...entry.binary === true ? { binary: true } : {},
+        ...entry.oversized === true ? { oversized: true } : {},
+      }
+    }) : []
+    return {
+      turn: Number(raw.turn ?? 0),
+      files,
+      total: Number(raw.total ?? files.length),
+      added: Number(raw.added ?? 0),
+      deleted: Number(raw.deleted ?? 0),
+    }
+  },
+)
+
 /**
  * 本包手动维护的 Host-for-Client contribution。
  *
@@ -636,6 +763,17 @@ export const EXPLORER_CONTRIBUTION: ExplorerContribution = {
       cancellation: { parameter: 'signal' },
       result: SEARCH_RESULT_CODEC,
       description: 'Search workspace text content with packaged ripgrep: bounded, cancellable, snippet windows.',
+    },
+    {
+      id: `${PACKAGE_NAME}#${EXPLORER_NAMESPACE}/changesSummary`,
+      service: EXPLORER_NAMESPACE,
+      namespace: EXPLORER_NAMESPACE,
+      method: 'changesSummary',
+      invocation: { kind: 'direct' },
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: CHANGES_REQUEST_CODEC }],
+      cancellation: { parameter: 'signal' },
+      result: CHANGES_RESULT_CODEC,
+      description: 'The files one workspace/changes event announced this turn, served while its Session lives.',
     },
   ],
 }
@@ -700,4 +838,84 @@ export async function remoteContentSearch(
   } catch (err) {
     return { ok: false, code: 'local-error', error: String((err as Error)?.message ?? err) }
   }
+}
+
+/**
+ * 读取一条 `workspace/changes` 事件对应的改动摘要(经 `workspaceExplorer.changesSummary`)。
+ *
+ * 摘要只在其 Session 存活期间可读(Host 侧 `workspaceChanges` 服务);组合里没有
+ * `dsh-workspace-changes` 时方法返回 `changes-unavailable`,调用方把「本轮改动」
+ * 分组视为空(按设计隐藏,而不是报错)。
+ */
+export async function remoteChangesSummary(
+  request: ExplorerChangesRequest,
+  signal?: AbortSignal,
+): Promise<{ ok: true; summary: ExplorerChangesPayload } | PlatformFailure> {
+  const face = explorerFace
+  if (face === null) return { ok: false, code: 'no-remote', error: 'no-remote' }
+  if (typeof face.changesSummary !== 'function') return { ok: false, code: 'no-remote', error: 'no-remote' }
+  try {
+    const result = await face.changesSummary(request, signal)
+    if (!result.ok) return explorerFailure(result.error, 'changes-failed')
+    const value = result.value
+    if (value === null || typeof value !== 'object' || !Array.isArray(value.files)) {
+      return { ok: false, code: 'bad-response', error: 'bad-response' }
+    }
+    return { ok: true, summary: value }
+  } catch (err) {
+    return { ok: false, code: 'local-error', error: String((err as Error)?.message ?? err) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// `fileDrag` 服务(平台 `@deepseek-ai/dsh-client-ui-file-drag`)
+// ---------------------------------------------------------------------------
+
+/**
+ * 一次拖拽准备的来源(结构子集)。
+ *
+ * 平台从 `@deepseek-ai/dsh-client-ui-primitives` 导出完整类型;本插件按结构
+ * 使用,避免把平台包变成运行时 import(客户端 bundle purity 只允许平台单例)。
+ */
+export interface FileDragSource {
+  readonly kind: 'blob' | 'url'
+  readonly blob?: Blob
+  readonly url?: string
+  /** 导出文件名(必须带扩展名,平台据此决定 MIME/后缀)。 */
+  readonly name: string
+  readonly mediaType: string
+}
+
+/** `prepare()` 返回的同步启动/释放句柄(结构子集)。 */
+export interface PreparedFileDrag {
+  /**
+   * 在 `dragstart` 里同步写入 dataTransfer(平台负责 token 与 `DownloadURL`)。
+   * @param transfer - 当前拖拽的 DataTransfer。
+   * @param source - 拖拽源元素(平台在它上面挂 dragend 清理)。
+   * @returns 是否已开始(未准备好的拖拽返回 false)。
+   */
+  start(transfer: DataTransfer, source: HTMLElement): boolean
+  /** 释放本次准备(未 start 的也会被回收)。 */
+  release(): void
+}
+
+/** `ctx.fileDrag` 的结构子集。 */
+export interface FileDragFace {
+  readonly actions: {
+    prepare(source: FileDragSource, signal: AbortSignal): Promise<PreparedFileDrag>
+    reportFailure(): void
+  }
+  readonly read: (transfer: DataTransfer) => File | undefined
+}
+
+let fileDragFace: FileDragFace | null = null
+
+/** 注册/注销 `fileDrag` 服务面(null = 组合未挂载附件通道)。 */
+export function setFileDragFace(value: FileDragFace | null): void {
+  fileDragFace = value
+}
+
+/** 当前 `fileDrag` 面;null 表示拖拽只能退化为 `@引用` 文本(0.14 行为)。 */
+export function currentFileDragFace(): FileDragFace | null {
+  return fileDragFace
 }

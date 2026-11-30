@@ -77,6 +77,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'workspace-explorer/search-failed': { readonly reason?: string }
     /** 原子写入失败(权限 / 磁盘等)。 */
     'workspace-explorer/write-failed': { readonly reason?: string }
+    /** 宿主没有挂载 `dsh-workspace-changes`,或该事件对应的摘要已随 Session 释放。 */
+    'workspace-explorer/changes-unavailable': { readonly seq?: number }
   }
 }
 
@@ -129,6 +131,52 @@ export interface ContentSearchRequest {
 /** 宿主工作区注册表的结构子集(`ctx.workspaceRegistry`)。 */
 export interface WorkspaceRegistryLike {
   list(): ReadonlyArray<{ path: string }>
+}
+
+/** `workspaceChanges.summary()` 里的一行(结构子集,只保留客户端需要的字段)。 */
+export interface WorkspaceChangedFileLike {
+  readonly path: string
+  readonly display: string
+  readonly added: number
+  readonly deleted: number
+  readonly binary?: boolean
+  readonly oversized?: boolean
+}
+
+/** `workspaceChanges.summary()` 的返回值(结构子集)。 */
+export interface WorkspaceChangesSummaryLike {
+  readonly turn: number
+  readonly files: readonly WorkspaceChangedFileLike[]
+  readonly total: number
+  readonly added: number
+  readonly deleted: number
+}
+
+/**
+ * 平台 `@deepseek-ai/dsh-workspace-changes` 提供的 Host 服务(`ctx.workspaceChanges`)。
+ *
+ * 摘要与逐文件对比只在 Session 存活期间可读;本地没有该服务(组合未挂载)时
+ * 面板的「本轮改动」分组保持隐藏。
+ */
+export interface WorkspaceChangesLike {
+  summary(sessionId: string, seq: number): WorkspaceChangesSummaryLike | undefined
+}
+
+/** 一条改动摘要请求(客户端 → Host)。 */
+export interface ChangesSummaryRequest {
+  /** 摘要所属 Session。 */
+  sessionId: string
+  /** `workspace/changes` 事件的 seq(非负安全整数)。 */
+  seq: number
+}
+
+/** 改动摘要结果(只带客户端渲染需要的字段)。 */
+export interface ChangesSummaryResult {
+  turn: number
+  files: WorkspaceChangedFileLike[]
+  total: number
+  added: number
+  deleted: number
 }
 
 /** 沙箱策略的结构子集(`ctx.sandboxPolicy`):部署级 workspace 根。 */
@@ -374,6 +422,74 @@ export function parseContentSearchRequest(raw: unknown): ContentSearchRequest {
 }
 
 /**
+ * 校验一次改动摘要请求:Session id 非空、seq 是非负安全整数。
+ *
+ * @throws RemoteError(`workspace-explorer/bad-request`) 字段缺失或类型不对。
+ */
+export function parseChangesSummaryRequest(raw: unknown): ChangesSummaryRequest {
+  const value = requestRecord(raw, 'changesSummary')
+  const sessionId = requiredPath(value.sessionId, 'changesSummary.sessionId')
+  const seq = value.seq
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) {
+    throw badRequest('changesSummary.seq must be a finite non-negative integer', 'changesSummary.seq')
+  }
+  return { sessionId, seq }
+}
+
+/** 摘要里单行行数的有界读取(非负安全整数,其余归 0)。 */
+function sanitizedCount(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
+/** 单次摘要最多返回的文件行数(与平台 `maxFiles` 默认值对齐)。 */
+export const CHANGES_MAX_FILES = 500
+
+/** 路径类字段的字符数上限(与远程入口的 PATH_MAX_CHARS 一致)。 */
+function sanitizedPath(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '' || value.length > PATH_MAX_CHARS || value.includes('\0')) return null
+  return value
+}
+
+/**
+ * 把 Host 摘要裁剪成客户端需要的字段(逐项校验,跳过畸形行,行数有界)。
+ *
+ * 摘要本身来自可信的 Host 服务,但跨 Remote 传输后的形状仍按“只信自己校验
+ * 过的数据”处理:非字符串路径、非数字行数都不会流到界面里。
+ */
+export function sanitizeChangesSummary(
+  summary: WorkspaceChangesSummaryLike | undefined,
+  maxFiles = CHANGES_MAX_FILES,
+): ChangesSummaryResult | null {
+  if (summary === undefined || summary === null || typeof summary !== 'object') return null
+  const source = Array.isArray(summary.files) ? summary.files : []
+  const files: WorkspaceChangedFileLike[] = []
+  const limit = Math.max(0, Math.min(Math.trunc(maxFiles), CHANGES_MAX_FILES))
+  for (const file of source) {
+    if (files.length >= limit) break
+    if (file === null || typeof file !== 'object') continue
+    const path = sanitizedPath(file.path)
+    if (path === null) continue
+    const display = sanitizedPath(file.display) ?? path
+    files.push({
+      path,
+      display,
+      added: sanitizedCount(file.added),
+      deleted: sanitizedCount(file.deleted),
+      ...file.binary === true ? { binary: true } : {},
+      ...file.oversized === true ? { oversized: true } : {},
+    })
+  }
+  const turn = sanitizedCount(summary.turn)
+  return {
+    turn: turn >= 1 ? turn : 1,
+    files,
+    total: sanitizedCount(summary.total) || files.length,
+    added: sanitizedCount(summary.added),
+    deleted: sanitizedCount(summary.deleted),
+  }
+}
+
+/**
  * 写入一个工作区文件(纯函数,便于单元测试)。
  *
  * 顺序:根白名单 → `resolveRel` → realpath 包含性 → 符号链接目标 → 体积上限
@@ -441,6 +557,7 @@ interface ExplorerHostServices {
   sandbox?: SandboxPolicyLike
   sessions?: SessionsLike
   subprocess?: Pick<SubprocessRuntime, 'spawn'>
+  changes?: WorkspaceChangesLike
 }
 
 /**
@@ -475,6 +592,11 @@ export class WorkspaceExplorerService extends TypertRemoteService {
     ctx.inject(['subprocess'], (scope) => {
       const subprocess = (scope as unknown as { subprocess?: Pick<SubprocessRuntime, 'spawn'> }).subprocess
       if (subprocess !== undefined && typeof subprocess.spawn === 'function') this.services.subprocess = subprocess
+    })
+    // `dsh-workspace-changes` 是可选的上游:没挂载时「本轮改动」分组保持隐藏。
+    ctx.inject(['workspaceChanges'], (scope) => {
+      const changes = (scope as unknown as { workspaceChanges?: WorkspaceChangesLike }).workspaceChanges
+      if (changes !== undefined && typeof changes.summary === 'function') this.services.changes = changes
     })
   }
 
@@ -549,5 +671,38 @@ export class WorkspaceExplorerService extends TypertRemoteService {
       throw new RemoteError('workspace-explorer/search-failed', result.error ?? 'content search failed', { reason: result.error })
     }
     return result
+  }
+
+  /**
+   * 读取一条 `workspace/changes` 事件对应的本轮改动摘要。
+   *
+   * Host 侧摘要由平台 `workspaceChanges` 服务在 Session 存活期间提供;没有该
+   * 服务(组合未挂载 `dsh-workspace-changes`)或事件已被释放时抛
+   * `workspace-explorer/changes-unavailable`——客户端把「本轮改动」分组按空
+   * 处理并隐藏,不当作错误展示。
+   *
+   * @param request - Session id 与该事件的 seq。
+   * @param signal - 取消信号(纯内存读,通常立即完成)。
+   * @returns 裁剪后的摘要:turn、逐文件路径/展示名/行数与总计。
+   */
+  @Remote
+  async changesSummary(request: ChangesSummaryRequest, signal: AbortSignal): Promise<ChangesSummaryResult> {
+    const parsed = parseChangesSummaryRequest(request)
+    signal.throwIfAborted()
+    const changes = this.services.changes
+    if (changes === undefined) {
+      throw new RemoteError('workspace-explorer/changes-unavailable', 'the host does not mount dsh-workspace-changes', { seq: parsed.seq })
+    }
+    let summary: WorkspaceChangesSummaryLike | undefined
+    try {
+      summary = changes.summary(parsed.sessionId, parsed.seq)
+    } catch (error) {
+      throw new RemoteError('workspace-explorer/changes-unavailable', error instanceof Error ? error.message : String(error), { seq: parsed.seq })
+    }
+    const sanitized = sanitizeChangesSummary(summary)
+    if (sanitized === null) {
+      throw new RemoteError('workspace-explorer/changes-unavailable', `no change summary is served for seq ${String(parsed.seq)}`, { seq: parsed.seq })
+    }
+    return sanitized
   }
 }

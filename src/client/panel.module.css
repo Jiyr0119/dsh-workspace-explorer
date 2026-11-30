@@ -285,3 +285,17 @@
 /* tab chip 标题:图标 + 文本(注册在 sidebar.right.pane.tab.title) */
 .dshwe-chiptitle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .dshwe-chiplabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 0.15 项 4:「本轮改动」分组(树顶部,可折叠;行复用普通行样式) */
+.dshwe-changes-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 10px; margin: 2px 4px 0;
+  border-radius: 6px; cursor: pointer;
+  color: var(--dsw-alias-label-primary, #e8e8e8);
+  font-weight: 500;
+}
+.dshwe-changes-head:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
+.dshwe-changes-head:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; }
+.dshwe-changes-head .dshwe-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dshwe-changes-body { padding-bottom: 4px; }
+.dshwe-changes-added { color: var(--dsw-alias-state-success-primary, #3fb950); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dshwe-changes-deleted { color: var(--dsw-alias-state-error-primary, #e5484d); font-size: 12px; font-variant-numeric: tabular-nums; }
