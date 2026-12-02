@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.18.1] - 2026-12-02 — 修复面板滚不动 / fix the unscrollable file pane
+
+### 修复 Fixed
+
+- **侧栏里文件页滚不动(0.17 起就有的回归)** — 0.17 删除自绘预览时,连带删掉了 `.dshwe-body` 与 `.dshwe-tree-col` 两条 CSS 规则,而组件仍然渲染这两层包裹。少了 `display: flex` / `min-height: 0`,文件树按内容高度撑高、再被面板的 `overflow: hidden` 裁掉,于是侧栏里既没有滚动条也滚不动,长目录只能看到第一屏。已恢复这两条规则,并给 `.dshwe-tree` 补上 `min-height: 0` / **The file pane could not scroll (regression since 0.17)** — deleting the hand-rolled preview also deleted the `.dshwe-body` and `.dshwe-tree-col` rules while both wrappers were still rendered. Without `display: flex` / `min-height: 0` the tree grew to content height and was clipped by the panel's `overflow: hidden`: no scrollbar, no scrolling, only the first screen of a long directory. Both rules are restored and `.dshwe-tree` gains `min-height: 0`.
+- **静默样式失效的守卫** — 新增 `test/css-classes.test.ts`:`C(k)` 在缺少规则时会把原始 key 当类名输出、不报错,所以现在扫描 `src/client/index.tsx` 里每个 `C('…')`,断言 `panel.module.css` 都有对应规则,并单独钉住「面板 → body → tree-col → tree」这条高度/滚动链。已用删除这两条规则的方式验证过守卫会失败 / **Guard against silent style loss** — a new `test/css-classes.test.ts` asserts every `C('…')` in the tree view has a rule and pins the panel → body → tree-col → tree height/scroll chain; verified failing when the two rules are removed.
+
+### 测试 Tests
+
+- 307 个用例 / 22 个文件。
+
 ## [v0.18.0] - 2026-11-30 — 与内置区分开,并让头部入口默认让位 / distinct name, quieter header
 
 ### 变更 Changed
