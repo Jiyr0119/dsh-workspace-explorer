@@ -43,6 +43,15 @@ describe('css module coverage', () => {
     expect(USED).toContain('dshwe-tree')
   })
 
+  it('never passes a multi-class string to C()', () => {
+    // C(k) 是 `styles[k] ?? k`:传「a b」这种多类名串会整串落空,拿到原始 key,样式静默失效。
+    // (FolderSvg 的文件夹色、载入失败提示此前就是这么失效的。)
+    const multi = [...TREE_VIEW_SRC.matchAll(/\bC\('([^']*)'\)/g)]
+      .map((match) => match[1] as string)
+      .filter((key) => /\s/.test(key))
+    expect(multi, '请拆成多个 C():`${C("a")} ${C("b")}`').toEqual([])
+  })
+
   it('defines every class the tree view asks for', () => {
     const missing = USED.filter((name) => ruleBodies(PANEL_CSS, name).length === 0)
     expect(missing, '这些类名在 panel.module.css 里没有规则,样式会静默失效').toEqual([])

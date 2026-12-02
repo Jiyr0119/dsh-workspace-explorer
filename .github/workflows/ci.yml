@@ -1,0 +1,48 @@
+name: CI
+
+# 每次推 main / 开 PR 都跑:单测 → 类型 → 构建 → 可复现 → 真浏览器冒烟。
+# 冒烟这一步是 0.18.1 的教训:jsdom 测不出「CSS 规则被删、面板滚不动」,
+# 只有真 Chrome 里的计算样式与滚动高度能测出来。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test, build, smoke
+    runs-on: ubuntu-latest
+    env:
+      # 冒烟用 runner 自带的 Google Chrome(channel: 'chrome'),不下载 Playwright 浏览器。
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Unit tests (vitest, jsdom)
+        run: npm test
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Reproducible build (different checkout path)
+        run: npm run repro
+
+      - name: Browser smoke (real Chrome)
+        run: npm run smoke

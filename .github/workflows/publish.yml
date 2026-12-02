@@ -30,6 +30,9 @@ jobs:
           cache: npm
 
       - name: Install dependencies
+        env:
+          # 冒烟用 runner 自带的 Chrome,不下载 Playwright 浏览器
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: |
           rm -rf node_modules package-lock.json
           npm install --legacy-peer-deps
@@ -56,6 +59,14 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # 发布闸门:产物必须跨 checkout 路径可复现,且真浏览器里面板确实能用。
+      # 0.18.1 的滚不动回归就是「构建全绿、界面坏掉」,这两步专门拦这一类。
+      - name: Verify reproducible build
+        run: npm run repro
+
+      - name: Browser smoke (real Chrome)
+        run: npm run smoke
 
       - name: Update npm for trusted publishing
         run: npm install --global npm@latest

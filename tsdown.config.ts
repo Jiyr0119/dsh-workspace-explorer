@@ -7,7 +7,7 @@
  * else inlines.
  */
 import { readFile } from 'node:fs/promises'
-import { basename, dirname, resolve as resolvePath, sep } from 'node:path'
+import { basename, dirname, relative as relativePath, resolve as resolvePath, sep } from 'node:path'
 import type { UserConfig } from 'tsdown'
 import { transform } from 'lightningcss'
 import ts from 'typescript'
@@ -60,6 +60,11 @@ const standardDecorators = {
 
 const CSS_PREFIX = '\0dsh-css:'
 const CSS_SUFFIX = '.mjs'
+
+/** 仓库相对路径(统一用 `/`),用于虚拟模块 id 与产物注释:跨 checkout 目录稳定。 */
+function toProjectPath(abs: string): string {
+  return relativePath(process.cwd(), abs).split(sep).join('/')
+}
 
 /** Browser-safe wire layers a client bundle may inline. */
 const INLINE_SAFE = /^@deepseek-ai\/dsh-(host-apiproxy|session|llm|tools|brand)(\/|$)/
@@ -121,17 +126,22 @@ const client: UserConfig = {
       resolveId(source: string, importer: string | undefined) {
         if (!source.endsWith('.module.css')) return null
         const abs = importer !== undefined ? resolvePath(dirname(importer), source) : source
-        return CSS_PREFIX + abs + CSS_SUFFIX
+        // 虚拟 id 用「仓库相对路径」而不是绝对路径:它会被 rolldown 原样写进产物注释,
+        // 绝对路径会让同一份源码在不同机器/不同 checkout 目录下产出不同字节(破坏可复现构建)。
+        return CSS_PREFIX + toProjectPath(abs) + CSS_SUFFIX
       },
       async load(virtualId: string) {
         if (!virtualId.startsWith(CSS_PREFIX)) return null
-        const fileId = virtualId.slice(CSS_PREFIX.length, -CSS_SUFFIX.length)
+        const projectPath = virtualId.slice(CSS_PREFIX.length, -CSS_SUFFIX.length)
+        const fileId = resolvePath(process.cwd(), projectPath)
         this.addWatchFile(fileId)
         const source = await readFile(fileId)
         const { code, exports: cssExports } = transform({
-          filename: fileId,
+          filename: projectPath,
           code: source,
-          cssModules: { pattern: '[hash]_[local]' },
+          // `[hash]` 由文件名+路径派生 → 换个 checkout 目录类名就变,产物不可复现;
+          // `[content-hash]` 只由样式内容派生,并仍然为第三方样式留出作用域隔离。
+          cssModules: { pattern: '[content-hash]_[local]' },
           minify: true,
         })
         // 排序后的键让产物可复现:lightningcss 的 exports 遍历顺序不稳定,

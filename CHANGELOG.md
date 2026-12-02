@@ -1,5 +1,29 @@
 # Changelog
 
+## [v0.19.0] - 2026-12-02 — 可复现构建 + 真浏览器冒烟 / reproducible build + browser smoke
+
+### 修复 Fixed
+
+- **文件夹图标与「载入失败」提示一直没拿到样式** — `C('dshwe-ico dshwe-folder-svg')` 把一个多类名串交给了 `C(k)`,而 `C(k)` 是 `styles[k] ?? k`:整串查不到,原样当成类名输出,于是 `.dshwe-folder-svg` 的暖色和 `.dshwe-ico` 的 `inline-flex` 从未生效。改为 `${C('dshwe-ico')} ${C('dshwe-folder-svg')}`,并在守卫里禁止再传多类名串 / **Folder and error-note styles were never applied** — a multi-class string was passed to `C(k)`, which is `styles[k] ?? k`, so the whole string missed the map and fell through as raw class names. Split into two `C()` calls and added a guard that rejects whitespace inside `C('…')`.
+
+### 构建 Build
+
+- **产物与 checkout 路径无关** — CSS module 作用域名从 `[hash]_[local]` 换成 `[content-hash]_[local]`(`[hash]` 由文件名+构建路径派生),CSS 虚拟模块 id 从绝对路径改成仓库相对路径。于是 CI 构建出的 `lib/client.js` 与本地构建字节一致 —— 0.18.1 发布时发现两边 sha256 不同(`_8LSg3W_` vs `_54xtAa_`),根因就在这里 / **Path-independent artifacts** — scoped CSS names moved to `[content-hash]_[local]` and the CSS virtual module id is now repo-relative, so CI and local builds are byte-identical (0.18.1's published bundle differed from the local build).
+
+### 质量 Quality
+
+- **`npm run repro`** — 在另一个绝对路径下再构建一次,逐文件比对 `lib/` 字节,并断言产物里没有泄漏 checkout 路径;失败写出 `tools/repro/failure.json`。已用「改回绝对路径 + `[hash]`」的方式验证它会失败 / **`npm run repro`** rebuilds from a second absolute path, compares every file under `lib/` byte-for-byte and fails on any leaked checkout path; verified failing against the old path-dependent config.
+- **`npm run smoke`** — 用真实 Chrome 跑真实构建产物(复用截图 harness)的 11 项检查:布局链计算样式、树能否滚到最后一行、ARIA tree + roving tabindex、方向键/End、文件名校验搜索、设置页往返、行激活是否交给平台预览、编辑模态 Escape 关闭。**这就 `jsdom` 测不出的那一层**:把 `.dshwe-body` 规则删掉后,单测 308 例全绿,冒烟立刻红在第 3、6 项 / **`npm run smoke`** drives the real bundle in real Chrome through the screenshot harness: computed layout chain, real scroll geometry, ARIA/keyboard, search, settings, platform preview hand-off and the editor dialog. This is the layer jsdom cannot see — deleting the `.dshwe-body` rule keeps all 308 unit tests green while the smoke fails on checks 3 and 6.
+
+### CI
+
+- 新增 `.github/workflows/ci.yml`(push main / PR):install → test → typecheck → build → repro → smoke。
+- `publish.yml` 在 `npm publish` 之前增加 **repro** 与 **smoke** 两道闸门,「构建全绿但界面坏掉」不再能发出去 / Publishing is now gated on the reproducible build and the browser smoke.
+
+### 测试 Tests
+
+- 308 个用例 / 22 个文件(`test/css-classes.test.ts` 新增「禁止多类名 `C()`」断言)。
+
 ## [v0.18.1] - 2026-12-02 — 修复面板滚不动 / fix the unscrollable file pane
 
 ### 修复 Fixed

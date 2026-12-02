@@ -168,7 +168,7 @@
     }
   }
 
-  function createServices(registered, contributions) {
+  function createServices(registered, contributions, calls) {
     var eventSource = {
       entries: scene === 'changes' ? F.changes.entries : [],
       getSnapshot: function () {
@@ -221,8 +221,13 @@
       // No locale service: `apply()` then leaves `tr` on its zh default dictionary.
       locale: undefined,
       sidebarRight: {
-        openResource: function (address, options) {},
-        openTab: function (kind, options) {},
+        openResource: function (address, options) {
+          // 记录调用:冒烟测试断言「点一行文件 = 交给平台预览」,而不是插件自绘。
+          calls.openResource.push({ address: String(address), options: options || null })
+        },
+        openTab: function (kind, options) {
+          calls.openTab.push({ kind: kind, options: options || null })
+        },
         commandTarget: function () {
           return {}
         },
@@ -332,7 +337,9 @@
     var registered = []
     var contributions = []
     var injections = []
-    var services = createServices(registered, contributions)
+    /** Platform calls recorded for the browser smoke test (tools/smoke). */
+    var calls = { openResource: [], openTab: [] }
+    var services = createServices(registered, contributions, calls)
     var ctx = createContext(services, injections)
     exports.apply(ctx)
 
@@ -412,6 +419,7 @@
     // 5. Public API for capture.mjs.
     window.__harness = {
       scene: scene,
+      calls: calls,
       requiredModules: required,
       injections: injections,
       contributions: contributions,

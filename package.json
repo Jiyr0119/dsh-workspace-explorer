@@ -1,6 +1,6 @@
 {
   "name": "@jiyr0119/dsh-workspace-explorer",
-  "version": "0.18.1",
+  "version": "0.19.0",
   "description": "DeepSeek Harness 工作区文件资源管理器(原生插件):右侧面板展示工作区目录树,点击/拖拽插入文件引用,含搜索/预览/国际化 | Native DSH plugin: workspace file-tree panel with click/drag references, search, preview, i18n.",
   "license": "MIT",
   "type": "module",
@@ -83,7 +83,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "screenshots": "node tools/screenshot/capture.mjs"
+    "screenshots": "node tools/screenshot/capture.mjs",
+    "smoke": "node tools/smoke/smoke.mjs",
+    "repro": "node tools/repro/check.mjs",
+    "verify": "npm run build && npm run repro && npm run smoke"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",

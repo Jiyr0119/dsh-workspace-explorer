@@ -338,7 +338,8 @@ const resetCfg = (): void => { cfg = { ...CFG_DEFAULTS }; notifyCfg(); persistCf
 const subscribeCfg = (fn: (c: WsCfg) => void): (() => void) => { cfgListeners.add(fn); return () => { cfgListeners.delete(fn) } }
 
 function FolderSvg({ open }: { open: boolean }) {
-  return <svg viewBox="0 0 16 16" width={16} height={16} className={C('dshwe-ico dshwe-folder-svg')} aria-hidden="true">
+  // 一个 C() 只取一个类名:C(k) 是 `styles[k] ?? k`,传「a b」这种多类名串会整串落空、样式静默失效。
+  return <svg viewBox="0 0 16 16" width={16} height={16} className={`${C('dshwe-ico')} ${C('dshwe-folder-svg')}`} aria-hidden="true">
     <path d={FOLDER_D} fill={open ? '#e8c47c' : '#dcb67a'} />
   </svg>
 }
@@ -1580,7 +1581,7 @@ export function Panel(props: {
     // 树容器里只应有 treeitem;这些提示是状态说明,标记为 none 以免被当成树节点
     if (data.truncated) rows.push(<div key={noteKey('trunc')} role="none" className={C('dshwe-note')}>{tr('truncated', { n: data.entries.length })}</div>)
     if (data.loading) rows.push(<div key={noteKey('load')} role="none" className={C('dshwe-note')}><span className={C('dshwe-spin')} />{tr('loading')}</div>)
-    if (data.error) rows.push(<div key={noteKey('err')} role="none" className={C('dshwe-note dshwe-note-err')}>{tr('load.fail')}{data.error}</div>)
+    if (data.error) rows.push(<div key={noteKey('err')} role="none" className={`${C('dshwe-note')} ${C('dshwe-note-err')}`}>{tr('load.fail')}{data.error}</div>)
     return rows
   }
 
