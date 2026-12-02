@@ -23,6 +23,10 @@
 ### 测试 Tests
 
 - 308 个用例 / 22 个文件(`test/css-classes.test.ts` 新增「禁止多类名 `C()`」断言)。
+- **修掉一处偶发失败**:编辑模态的焦点断言在 effect flush 前就跑了(约 1/40 次),改成 `waitFor`;
+  这个 flake 正好卡住了 0.19.0 的发布流水线一次,值得写进记录 / **De-flaked** the editor focus
+  assertion (asserted before the effect flushed, ~1/40 runs) with `waitFor` — it blocked the 0.19.0
+  publish run once.
 
 ## [v0.18.1] - 2026-12-02 — 修复面板滚不动 / fix the unscrollable file pane
 

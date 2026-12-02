@@ -54,7 +54,9 @@ describe('editor dialog', () => {
 
     const textarea = await screen.findByRole('textbox', { name: EN('editor.title') })
     expect(textarea).toHaveValue('a\nb\nc\n')
-    expect(textarea).toHaveFocus()
+    // 焦点是在正文加载完成后的 effect 里给的,不是渲染时的 ref;直接断言会与 effect 的 flush 抢跑
+    // (2026-12-02 的 0.19.0 发布流水线就是在这里偶发失败,约 1/40 次)。
+    await waitFor(() => expect(textarea).toHaveFocus())
     // 未修改时保存按钮不可用
     expect(screen.getByRole('button', { name: EN('edit.save') })).toBeDisabled()
   })
@@ -67,7 +69,8 @@ describe('editor dialog', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(sentinel).toHaveFocus()
+    // 还原焦点发生在卸载时的 cleanup 里,同样等它落地再断言。
+    await waitFor(() => expect(sentinel).toHaveFocus())
   })
 
   it('saves with expectedVersion + expectedSize and shows the change stat and unified diff', async () => {
