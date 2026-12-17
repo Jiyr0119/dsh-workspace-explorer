@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Workspace explorer",
+    "description": "Right sidebar File Search tab: native preview on click, or insert an @ reference or file content by button, drag or menu. Search names and content; recent files sit above the tree. Reads use workspaceFiles; edits save only on Save and stay local; no network.",
+    "detail": "docs/DETAIL.md"
+  }
+}

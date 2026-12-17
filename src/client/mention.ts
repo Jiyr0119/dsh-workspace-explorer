@@ -103,6 +103,8 @@ export function relativeWithin(root: string, absPath: string): string | null {
   const path = normalizeSlashes(absPath)
   if (base === '' || !isInsideRoot(base, path)) return null
   if (path === base) return ''
+  // 文件系统根 '/' 本身占一个字符,不能按 base.length + 1 切(会吃掉首字母)。
+  if (base === '/') return path.slice(1)
   return path.slice(base.length + 1)
 }
 

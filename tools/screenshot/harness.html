@@ -82,8 +82,8 @@
     <!-- The editor modal is registered on `shell.overlay` and renders here. -->
     <div id="overlay-host"></div>
 
-    <script src="/node_modules/react/umd/react.production.min.js"></script>
-    <script src="/node_modules/react-dom/umd/react-dom.production.min.js"></script>
+    <!-- React 19 removed the UMD builds; serve.mjs bundles these globals first. -->
+    <script src="./.vendor/react.js"></script>
     <script src="./fixtures.js"></script>
     <script src="./harness.js"></script>
   </body>

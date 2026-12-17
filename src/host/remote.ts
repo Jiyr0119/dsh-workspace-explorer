@@ -220,6 +220,36 @@ export function isUnderBase(base: string, resolved: string): boolean {
 }
 
 /**
+ * 路径对比用的规范形式:Unicode NFC 归一化(避免同一名字的 NFD/NFC 两种写法
+ * 在 macOS 上被当成两条不同路径),Windows 上再折叠大小写。
+ *
+ * @param path - 已由 `realpath` 解析过的真实路径。
+ * @param caseInsensitive - 是否忽略大小写;默认 Windows 忽略、其它平台区分。
+ */
+export function canonicalPathForCompare(
+  path: string,
+  caseInsensitive: boolean = process.platform === 'win32',
+): string {
+  const normalized = path.normalize('NFC')
+  return caseInsensitive ? normalized.toLowerCase() : normalized
+}
+
+/**
+ * 真实路径包含性判定(对比前先做 NFC / 平台大小写归一化)。
+ *
+ * @param base - 允许根的真实路径。
+ * @param resolved - 目标(或请求根)的真实路径。
+ * @param caseInsensitive - 是否忽略大小写;默认按平台。
+ */
+export function isUnderRealPath(
+  base: string,
+  resolved: string,
+  caseInsensitive: boolean = process.platform === 'win32',
+): boolean {
+  return isUnder(canonicalPathForCompare(base, caseInsensitive), canonicalPathForCompare(resolved, caseInsensitive))
+}
+
+/**
  * 请求的根目录是否落在允许列表之内。
  * @param roots - 允许的根目录;`null` 表示宿主无法给出可信根目录。
  * @returns 只有 `roots` 非空且 `root` 位于其中才为 true(默认拒绝)。
@@ -265,7 +295,77 @@ export async function staysInsideRoot(rootAbs: string, targetAbs: string): Promi
   }
   const realTarget = await realpathOfNearest(targetAbs)
   if (realTarget === null) return false
-  return isUnderBase(realRoot, realTarget)
+  return isUnderRealPath(realRoot, realTarget)
+}
+
+/**
+ * 命中的允许根 + 双方真实路径。只有真实路径复核也通过时才会返回。
+ */
+export interface AllowedRealRoot {
+  /** 请求的根(词法规范化后)。 */
+  readonly requested: string
+  /** 命中的允许根(词法规范化后)。 */
+  readonly allowedRoot: string
+  /** 允许根的真实路径。 */
+  readonly realRoot: string
+  /** 请求根的真实路径。 */
+  readonly realRequested: string
+}
+
+/**
+ * 解析请求根命中的允许根,并用 **允许根的真实路径** 做二次包含性判定。
+ *
+ * 这是符号链接逃逸的修复点:旧实现只做词法白名单比较,然后在
+ * `staysInsideRoot(请求 root, 目标)` 里以「请求 root 的真实路径」为锚点,
+ * 于是 `registered/link -> /tmp/out` 这种请求根会因为 realRoot 与 realTarget
+ * 都变成 `/tmp/out` 而被判为「在根内」。这里改成:
+ * 1. 词法上仍要求请求根落在某个允许根之下;
+ * 2. 对 **允许根** 与 **请求根** 都取 realpath;
+ * 3. 请求根的真实路径必须仍落在允许根的真实路径之下(多重软链由 realpath 解析,
+ *    NFC / Windows 大小写归一化后比较)。
+ *
+ * @param roots - 允许根目录;`null`/空列表默认拒绝。
+ * @param root - 请求的根目录(绝对路径)。
+ * @returns 命中信息;词法或真实路径任一不满足时返回 `null`。
+ */
+export async function resolveAllowedRealRoot(
+  roots: readonly string[] | null,
+  root: string,
+): Promise<AllowedRealRoot | null> {
+  if (roots === null || roots.length === 0) return null
+  const requested = resolveRootPath(root)
+  if (requested === null) return null
+  for (const candidate of roots) {
+    const base = resolveRootPath(candidate)
+    if (base === null || !isUnder(base, requested)) continue
+    let realBase: string
+    let realRequested: string
+    try {
+      realBase = await realpath(base)
+      realRequested = await realpath(requested)
+    } catch {
+      // 允许根或请求根不存在/不可解析:无法证明包含关系,跳过而不是放行。
+      continue
+    }
+    if (!isUnderRealPath(realBase, realRequested)) continue
+    return { requested, allowedRoot: base, realRoot: realBase, realRequested }
+  }
+  return null
+}
+
+/**
+ * 目标(真实路径)是否仍在 **允许根的真实路径** 之内。
+ *
+ * 与 {@link staysInsideRoot} 的区别是锚点来自白名单根的真实路径,而不是请求
+ * 根的真实路径——后者本身可能是指向工作区外的符号链接(M5)。
+ *
+ * @param realRoot - 允许根的 realpath 结果。
+ * @param targetAbs - 待写入/搜索的目标绝对路径(可以尚不存在)。
+ */
+export async function staysInsideRealRoot(realRoot: string, targetAbs: string): Promise<boolean> {
+  const realTarget = await realpathOfNearest(targetAbs)
+  if (realTarget === null) return false
+  return isUnderRealPath(realRoot, realTarget)
 }
 
 /** 拒绝符号链接目标(realpath 已解析,这里防「检查后被替换成链接」的竞态)。 */
@@ -294,6 +394,51 @@ export function resolveRel(root: string, rel: string): { abs: string } | { error
 /** 文件的新鲜度标记:大小 + mtime(不解析、只做相等比较)。 */
 export function versionOf(info: { size: number; mtimeMs: number }): string {
   return `${String(info.size)}:${String(Math.trunc(info.mtimeMs))}`
+}
+
+/**
+ * 平台 `workspaceFiles` 的 freshness token —— 客户端把平台读到的 `version`
+ * 原样当 `expectedVersion` 发回来时,必须用同一格式才比得中。
+ *
+ * 平台把它定义成 opaque token(客户端不解析),格式由
+ * `@deepseek-ai/dsh-util-file-operations` 的 `versionOf` 生成:
+ * `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`(BigIntStats)。这里只做
+ * **兼容读取**:本服务自己的 token 仍是 {@link versionOf},新 token 由本服务
+ * 自己的写入返回,不依赖平台格式。
+ *
+ * @param abs - 绝对路径。
+ * @returns 平台格式的 token;文件不可 stat 时为 `null`(由调用方按不匹配处理)。
+ */
+async function platformVersionOf(abs: string): Promise<string | null> {
+  try {
+    const info = await stat(abs, { bigint: true })
+    return `${String(info.dev)}:${String(info.ino)}:${String(info.size)}:${String(info.mtimeNs)}:${String(info.ctimeNs)}`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 判断请求里的 `expectedVersion` 是否仍描述磁盘上的这份文件。
+ *
+ * 两种 token 都接受:本服务的 `size:mtimeMs`,以及客户端从平台读接口带回来的
+ * `dev:ino:size:mtimeNs:ctimeNs`。后者是为了让编辑器的冲突检测在 0.3 平台
+ * 上仍然生效(平台自 0.3 起把 `version` 定义成 opaque token,0.2 客户端直接
+ * 透传)。
+ *
+ * @param abs - 目标绝对路径。
+ * @param previous - 写入前的 stat(文件已存在)。
+ * @param expected - 请求携带的 token。
+ * @returns 是否匹配。
+ */
+async function freshnessMatches(
+  abs: string,
+  previous: { size: number; mtimeMs: number },
+  expected: string,
+): Promise<boolean> {
+  if (versionOf(previous) === expected) return true
+  const platform = await platformVersionOf(abs)
+  return platform !== null && platform === expected
 }
 
 /** 构造 `bad-request` 错误(字段名可选,便于客户端定位)。 */
@@ -500,15 +645,18 @@ export function sanitizeChangesSummary(
  * @returns 写入后的大小、版本与绝对路径。
  */
 export async function writeWorkspaceFile(request: WriteRequest, hooks: WriteHooks): Promise<WriteResult> {
-  if (!isRootAllowed(hooks.roots, request.root)) {
+  // 白名单 + realpath 双重复核:请求根本身是符号链接时,必须仍然落在
+  // **允许根的真实路径** 之内,否则读写会被带到工作区外(M5)。
+  const allowed = await resolveAllowedRealRoot(hooks.roots, request.root)
+  if (allowed === null) {
     throw new RemoteError('workspace-explorer/root-not-allowed', `write root is not an allowed workspace: ${request.root}`, { root: request.root })
   }
-  const resolved = resolveRel(request.root, request.rel)
+  const resolved = resolveRel(allowed.requested, request.rel)
   if ('error' in resolved) {
     throw new RemoteError('workspace-explorer/path-escapes-root', `invalid relative path: ${request.rel}`, { path: request.rel })
   }
   const abs = resolved.abs
-  if (!await staysInsideRoot(request.root, abs)) {
+  if (!await staysInsideRealRoot(allowed.realRoot, abs)) {
     throw new RemoteError('workspace-explorer/path-escapes-root', `path escapes its workspace: ${request.rel}`, { path: abs })
   }
   if (await isSymlinkTarget(abs)) {
@@ -526,7 +674,7 @@ export async function writeWorkspaceFile(request: WriteRequest, hooks: WriteHook
     // 文件不存在 → 新建,允许写入。
     previous = null
   }
-  if (previous !== null && request.expectedVersion !== undefined && versionOf(previous) !== request.expectedVersion) {
+  if (previous !== null && request.expectedVersion !== undefined && !await freshnessMatches(abs, previous, request.expectedVersion)) {
     throw new RemoteError('workspace-explorer/file-changed', 'file changed on disk since it was opened', {
       currentSize: previous.size,
       currentVersion: versionOf(previous),
@@ -652,7 +800,10 @@ export class WorkspaceExplorerService extends TypertRemoteService {
   async contentSearch(request: ContentSearchRequest, signal: AbortSignal): Promise<ContentSearchResult> {
     const parsed = parseContentSearchRequest(request)
     const roots = this.explorerRoots(parsed.sessionId)
-    if (!isRootAllowed(roots, parsed.root)) {
+    // 与写入同一套复核:请求根经 realpath 后必须仍在允许根的真实路径内,
+    // 否则 `registered/link -> /tmp/out` 会把 rg 的 cwd 设到工作区外(M5)。
+    const allowed = await resolveAllowedRealRoot(roots, parsed.root)
+    if (allowed === null) {
       throw new RemoteError('workspace-explorer/root-not-allowed', `search root is not an allowed workspace: ${parsed.root}`, { root: parsed.root })
     }
     const subprocess = this.services.subprocess
@@ -666,7 +817,9 @@ export class WorkspaceExplorerService extends TypertRemoteService {
       maxFileBytes: parsed.maxFileBytes,
       maxPerFile: parsed.maxPerFile,
     }
-    const result = await searchContent(subprocess, parsed.root, { root: parsed.root, query: parsed.query, ...(parsed.ignore === undefined ? {} : { ignore: parsed.ignore }) }, options, signal)
+    // cwd 用真实根:既不会把搜索带到软链外面,输出仍是相对真实根的 rel。
+    const searchRoot = allowed.realRequested
+    const result = await searchContent(subprocess, searchRoot, { root: searchRoot, query: parsed.query, ...(parsed.ignore === undefined ? {} : { ignore: parsed.ignore }) }, options, signal)
     if (!result.ok) {
       throw new RemoteError('workspace-explorer/search-failed', result.error ?? 'content search failed', { reason: result.error })
     }

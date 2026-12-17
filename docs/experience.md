@@ -73,7 +73,7 @@ window.__ModuleLoader__.load({ id: '@jiyr0119/dsh-workspace-explorer', factory: 
 
 ```json
 {
-  "engines": { "dsh": ">=0.2.2-rc.1 <0.3.0-0" },
+  "engines": { "dsh": ">=0.3.0-rc.1 <0.4.0-0" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-renderer", "..."] }

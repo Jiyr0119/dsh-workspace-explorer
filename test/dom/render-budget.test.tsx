@@ -23,7 +23,9 @@ beforeEach(() => {
 })
 
 describe('render budget', () => {
-  it('caps the tree at 800 rows and raises the cap from the "show more" button', async () => {
+  // 800 行 × jsdom 的真实 DOM 构建约 5.2s(本机实测),超过项目默认 5s;
+  // 只给这两个重用例显式放宽,不把整个 DOM 项目放宽(D4)。
+  it('caps the tree at 800 rows and raises the cap from the "show more" button', { timeout: 15000 }, async () => {
     h.mountPanel()
     await screen.findByText('file-000.ts')
 
@@ -51,7 +53,7 @@ describe('render budget', () => {
     expect(screen.queryByRole('button', { name: EN('render.more') })).not.toBeInTheDocument()
   })
 
-  it('keeps keyboard End on the last rendered row, not on an unrendered one', async () => {
+  it('keeps keyboard End on the last rendered row, not on an unrendered one', { timeout: 15000 }, async () => {
     h.mountPanel()
     await screen.findByText('file-000.ts')
     const tree = screen.getByRole('tree', { name: 'File Search' })

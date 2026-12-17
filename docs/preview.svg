@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" fill="none">
+  <g stroke="#7C8698" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Right sidebar: the native File Search tab -->
+    <rect x="356" y="36" width="248" height="228" rx="16"/>
+    <path d="M374 62v-9h7l2.5 2.8H396v6.2z" stroke-width="1.8"/>
+    <path d="M404 53h58"/>
+    <circle cx="580" cy="57" r="1.6" fill="#7C8698" stroke="none"/>
+    <circle cx="588" cy="57" r="1.6" fill="#7C8698" stroke="none"/>
+    <path d="M372 82h54"/>
+    <path d="M436 82h54" opacity=".45"/>
+    <!-- Search field with a magnifier and a highlighted query -->
+    <rect x="372" y="96" width="216" height="26" rx="8"/>
+    <circle cx="386" cy="109" r="4.4"/>
+    <path d="M389.4 112.4l3.8 3.8"/>
+    <path d="M400 109h96" opacity=".5"/>
+    <!-- Recent files group above the tree -->
+    <path d="M378 134l4 4-4 4"/>
+    <path d="M390 138h48"/>
+    <path d="M516 138h32" opacity=".45"/>
+    <path d="M562 136l5 5M567 136l-5 5" stroke-width="1.8" opacity=".7"/>
+    <!-- Recently opened file, highlighted, feeding the reference below -->
+    <rect x="368" y="150" width="224" height="20" rx="8" fill="#247BBF" fill-opacity=".14" stroke="none"/>
+    <rect x="378" y="155" width="10" height="12" rx="2" stroke-width="1.7"/>
+    <path d="M392 161h58"/>
+    <path d="M568 161h16" opacity=".45"/>
+    <!-- Workspace tree: directory, nested files -->
+    <path d="M380 178l4 4-4 4"/>
+    <path d="M392 182h7l2.4 2.6H410"/>
+    <path d="M418 182h54"/>
+    <rect x="390" y="192" width="10" height="12" rx="2" stroke-width="1.7"/>
+    <path d="M406 198h50"/>
+    <rect x="396" y="210" width="10" height="12" rx="2" stroke-width="1.7"/>
+    <path d="M412 216h44"/>
+    <rect x="396" y="228" width="10" height="12" rx="2" stroke-width="1.7"/>
+    <path d="M412 234h62"/>
+    <!-- Composer with the inserted @ reference -->
+    <rect x="36" y="172" width="280" height="72" rx="16"/>
+    <path d="M56 194h154" opacity=".55"/>
+    <path d="M56 208h96" opacity=".35"/>
+    <rect x="56" y="218" width="96" height="20" rx="10" stroke="#247BBF"/>
+    <path d="M66 228h76" stroke="#247BBF"/>
+    <path d="M190 196v26" opacity=".55"/>
+  </g>
+  <!-- Drag path from the recent file row into the composer -->
+  <path d="M356 160C320 160 318 232 170 232" stroke="#247BBF" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 6" fill="none"/>
+  <path d="M178 226l-9 6 9 6" stroke="#247BBF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

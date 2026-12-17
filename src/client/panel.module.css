@@ -3,7 +3,8 @@
 .dshwe-popup {
   position: fixed; right: 16px;
   display: flex; flex-direction: column;
-  width: 384px;
+  /* 390px 视口下 384 + right:16 会右出血;窄视口按可用宽度收缩(design-system 主改 1) */
+  width: min(384px, calc(100vw - 32px));
   background: var(--dsw-alias-bg-layer-2, #262626);
   border: 1px solid var(--dsw-alias-border-inverted, rgba(128,128,128,.28));
   border-radius: 16px;
@@ -54,7 +55,7 @@
 .dshwe-hicon-on { color: var(--dsw-alias-state-business-primary, #4176e6); border-color: rgba(65,118,230,.5); }
 .dshwe-panel {
   position: fixed; top: 0; right: 0; bottom: auto;
-  width: 384px; height: calc(100dvh - 96px); min-height: 320px;
+  width: min(384px, calc(100vw - 32px)); height: calc(100dvh - 96px); min-height: 320px;
   pointer-events: auto;
   display: flex; flex-direction: column;
   background: var(--dsw-alias-bg-layer-2, #262626);
@@ -74,8 +75,9 @@
 .dshwe-icobtn { border: 0; background: transparent; color: var(--dsw-alias-label-secondary, #9a9a9a); width: 28px; height: 28px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .dshwe-icobtn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.14)); color: var(--dsw-alias-label-primary, #e8e8e8); }
 .dshwe-selrow { display: flex; gap: 8px; padding: 12px 16px 4px; align-items: center; }
-.dshwe-sel, .dshwe-filter { flex: 1; min-width: 0; height: 30px; background: transparent; color: var(--dsw-alias-label-primary, #e8e8e8); border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12.5px; outline: none; }
-.dshwe-sel:focus-visible, .dshwe-filter:focus-visible { border-color: var(--dsw-alias-state-business-primary, #4176e6); }
+.dshwe-sel, .dshwe-filter { flex: 1; min-width: 0; height: 30px; background: transparent; color: var(--dsw-alias-label-primary, #e8e8e8); border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12.5px; }
+/* 焦点可见(W8/2.4.7):与树行一致的 2px 品牌蓝轮廓,不再只改 1px 边框色 */
+.dshwe-sel:focus-visible, .dshwe-filter:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; border-color: transparent; }
 .dshwe-filter::placeholder { color: var(--dsw-alias-label-caption, #8a8a8a); }
 .dshwe-filterrow { display: flex; gap: 6px; padding: 0 16px 6px; align-items: center; }
 .dshwe-filter-clear { flex: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary, #9a9a9a); width: 26px; height: 26px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
@@ -98,7 +100,7 @@
 }
 .dshwe-row:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; }
 .dshwe-row-menu {
-  margin-left: auto; flex: none; width: 18px; height: 18px; display: inline-flex; align-items: center;
+  margin-left: auto; flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center;
   justify-content: center; border-radius: 6px; color: var(--dsw-alias-label-caption, #8a8a8a);
   cursor: pointer; opacity: 0; transition: opacity .12s ease;
 }
@@ -115,11 +117,11 @@
 .dshwe-chev-on { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .dshwe-chev { transition: none } }
 .dshwe-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; }
-.dshwe-folder-svg { color: #dcb67a; }
+.dshwe-folder-svg { color: var(--dsw-alias-state-warn-label, #a66a1e); }
 .dshwe-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
 .dshwe-row-dir .dshwe-name { font-weight: 600; }
-.dshwe-row-sel { background: rgba(65, 118, 230, .16); box-shadow: inset 2px 0 0 var(--dsw-alias-state-business-primary, #4176e6); }
-.dshwe-row-sel:hover { background: rgba(65, 118, 230, .24); }
+.dshwe-row-sel { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4868b2) 14%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-state-business-primary, #4176e6); }
+.dshwe-row-sel:hover { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4868b2) 20%, transparent); }
 .dshwe-selbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2)); background: var(--dsw-alias-bg-layer-1, #222); flex: none; }
 .dshwe-selbar-count { flex: 1; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-primary, #e8e8e8); font-variant-numeric: tabular-nums; }
 .dshwe-size { flex: none; color: var(--dsw-alias-label-caption, #8a8a8a); font-size: 11px; font-variant-numeric: tabular-nums; padding-left: 6px; }
@@ -142,11 +144,15 @@
 .dshwe-preview-btn-on { color: var(--dsw-alias-state-business-primary, #4176e6); }
 .dshwe-preview-btn:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; }
 /* ---- 活跃行(正在预览的文件) ---- */
-.dshwe-row-active { background: rgba(65, 118, 230, .08); }
-.dshwe-row-active:hover { background: rgba(65, 118, 230, .14); }
+.dshwe-row-active { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4868b2) 8%, transparent); }
+.dshwe-row-active:hover { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4868b2) 14%, transparent); }
 .dshwe-row-preview-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-business-primary, #4176e6); flex: none; margin-left: 4px; }
 .dshwe-note { padding: 6px 16px; color: var(--dsw-alias-label-caption, #8a8a8a); font-size: 12px; display: flex; align-items: center; gap: 8px; }
 .dshwe-note-err { color: var(--dsw-alias-state-error-primary, #e5484d); }
+/* 树外状态动作区:重试 / 清除搜索 / 清空最近(可聚焦控件不放 role="tree" 内) */
+.dshwe-tree-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 8px; flex: none; align-items: center; }
+/* 常驻 live region:视觉隐藏但可被读屏播报 */
+.dshwe-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .dshwe-spin { width: 13px; height: 13px; flex: none; border: 2px solid var(--dsw-alias-border-l2, rgba(128,128,128,.4)); border-top-color: var(--dsw-alias-state-business-primary, #4176e6); border-radius: 50%; animation: dshwe-spin .7s linear infinite; }
 @keyframes dshwe-spin { to { transform: rotate(360deg) } }
 @media (prefers-reduced-motion: reduce) { .dshwe-spin { animation-duration: 1.6s } }
@@ -166,12 +172,18 @@
 .dshwe-diff-note { padding-top: 6px; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); }
 /* ---- 编辑器 textarea ---- */
 .dshwe-editor {
-  flex: 1; resize: none; border: 0; outline: none; padding: 4px 12px 10px;
+  flex: 1; resize: none; border: 0; padding: 4px 12px 10px;
   background: transparent; color: var(--dsw-alias-label-primary, #e8e8e8);
   font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre; overflow: auto; tab-size: 2;
 }
-.dshwe-editor:focus { outline: none; }
+/* 焦点可见(B2/2.4.7):编辑区是 Ctrl/⌘+E 的主输入控件,必须有明确焦点指示。
+   用内描边避免被模态的 overflow:hidden 裁掉。 */
+.dshwe-editor:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
 .dshwe-edit-saveerr { font-size: 11px; color: var(--dsw-alias-state-error-primary, #e5484d); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dshwe-prevbtn { flex: none; height: 28px; border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); background: transparent; color: var(--dsw-alias-label-secondary, #9a9a9a); border-radius: 8px; padding: 0 10px; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .dshwe-prevbtn:hover { color: var(--dsw-alias-label-primary, #e8e8e8); background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
@@ -232,9 +244,9 @@
   flex: none; height: 28px; min-width: 118px;
   background: transparent; color: var(--dsw-alias-label-primary, #e8e8e8);
   border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35));
-  border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12px; outline: none;
+  border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12px;
 }
-.dshwe-setselect:focus-visible { border-color: var(--dsw-alias-state-business-primary, #4176e6); }
+.dshwe-setselect:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; border-color: transparent; }
 .dshwe-setfoot { display: flex; justify-content: flex-end; padding: 8px 4px 2px; }
 .dshwe-setnote { font-size: 11px; color: var(--dsw-alias-label-dimmed, #777); padding: 2px 10px 8px; }
 .dshwe-setpage { padding: 8px 8px 28px; max-width: 640px; }
@@ -292,26 +304,14 @@
 .dshwe-modal-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; flex: none; flex-wrap: wrap; border-top: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2)); }
 .dshwe-modal-meta { flex: 1; min-width: 0; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dshwe-prevbtn-on { color: var(--dsw-alias-state-business-primary, #4176e6); border-color: rgba(65,118,230,.55); }
-/* ---- @引用 高亮装饰(纯文本引用路径) ----
-   DSH 输入框扫描 draft 中 @path 后,对匹配 lexicon 的范围添加装饰;
-   这里通过 CSS 变量 + 属性选择器覆盖颜色,按文件类型区分 */
-/* 基础 @引用 样式:绿色背景 + 圆角 */
-:global(.dsw-text-ref), :global([data-text-ref]) {
-  color: #5a9e6f !important;
-  font-weight: 500;
-  border-radius: 3px;
-  background: rgba(90, 158, 111, .12);
-  padding: 1px 3px;
-  transition: background .15s ease;
-}
-:global(.dsw-text-ref):hover, :global([data-text-ref]):hover {
-  background: rgba(90, 158, 111, .22);
-}
+/* @引用 高亮是宿主职责(插件只贡献 lexicon):这里曾用 :global + !important 覆盖
+   宿主的输入框/聊天文本颜色,跨插件泄漏且浅色下只有 3.2:1,已整段删除
+   (design-system 主改 2)。 */
 /* ---- 内容搜索命中行(宿主 grep 结果):文件名 + :行号 + 命中片段 ---- */
 .dshwe-crow .dshwe-name { flex: 0 1 auto; max-width: 40%; font-weight: 600; }
 .dshwe-crow-line { flex: none; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); font-variant-numeric: tabular-nums; }
 .dshwe-crow-snippet { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dsw-alias-label-secondary, #9a9a9a); }
-.dshwe-mark { background: rgba(255, 196, 0, .25); color: inherit; border-radius: 3px; padding: 0 1px; }
+.dshwe-mark { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #dd8629) 25%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 /* ---- 行右键菜单:复制路径 / 在文件管理器中显示 ---- */
 
 /* tab chip 标题:图标 + 文本(注册在 sidebar.right.pane.tab.title) */
@@ -331,3 +331,12 @@
 .dshwe-changes-body { padding-bottom: 4px; }
 .dshwe-changes-added { color: var(--dsw-alias-state-success-primary, #3fb950); font-size: 12px; font-variant-numeric: tabular-nums; }
 .dshwe-changes-deleted { color: var(--dsw-alias-state-error-primary, #e5484d); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dshwe-changes-clear {
+  flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 6px; color: var(--dsw-alias-label-caption, #8a8a8a); cursor: pointer;
+  font-size: 14px; line-height: 1; opacity: .75;
+}
+.dshwe-changes-clear:hover {
+  opacity: 1; color: var(--dsw-alias-label-primary, #e8e8e8);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.16));
+}

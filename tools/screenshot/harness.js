@@ -50,8 +50,8 @@
   // `__ModuleLoader__` + `react/jsx-runtime` shim
   // ------------------------------------------------------------------
 
-  /** The UMD React build does not ship a JSX runtime; this is the minimal one. */
-  var jsxRuntime = (function () {
+  /** React 19 has no UMD build; serve.mjs bundles the real runtime as a global. */
+  var jsxRuntime = window.__DSH_JSX_RUNTIME || (function () {
     function jsxImpl(type, props, key) {
       var config = {}
       if (props !== null && props !== undefined) {

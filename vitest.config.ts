@@ -51,6 +51,9 @@ export default defineConfig({
           environment: 'jsdom',
           include: ['test/dom/**/*.test.tsx'],
           setupFiles: ['./test/dom/setup.ts'],
+          // 默认 5s 超时保留:全局放宽会让真正卡死的 effect 15s 才失败(D4)。
+          // 单例的 800 行渲染预算用例在本机实测约 5.2s,只在对应用例上显式
+          // 放宽到 15s(见 test/dom/render-budget.test.tsx),不放宽整个项目。
         },
       },
     ],

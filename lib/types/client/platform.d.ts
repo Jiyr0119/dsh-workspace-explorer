@@ -83,8 +83,18 @@ export declare const NOT_TEXT_CODE = "workspace-file/not-text";
 export declare function setWorkspaceFilesFace(value: WorkspaceFilesFace | null): void;
 /** 当前平台面;null 表示宿主没有官方工作区文件服务。 */
 export declare function workspaceFilesFace(): WorkspaceFilesFace | null;
-/** 规范化工作区根:去掉尾部分隔符,保留根自身。 */
+/**
+ * 规范化工作区根:去掉尾部分隔符,保留根自身。
+ * 文件系统根 `/` 必须保留,否则 `root === '/'` 会被折叠成空串,最近分组与
+ * 平台路径拼接整体失效(D6)。
+ */
 export declare function normalizeRoot(root: string): string;
+/**
+ * 拼接「根 + 相对路径」:文件系统根 `/` 与空根都不会产生重复分隔符。
+ * @param root - 绝对根目录(调用方已做过 `normalizeRoot`,或传原始路径)。
+ * @param rel - 根内相对路径;空串表示根自身。
+ */
+export declare function joinAbsolute(root: string, rel: string): string;
 /** 拼接相对路径:`''` 根下的子项就是名字本身。 */
 export declare function childRel(dirRel: string, name: string): string;
 /** 判断绝对路径是否位于根目录内(含根自身);用于决定能否交给平台面。 */

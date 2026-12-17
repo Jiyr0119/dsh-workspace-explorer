@@ -376,9 +376,14 @@ export function EditorDialog(props: EditorDialogProps): React.ReactNode {
         sessionId,
       }))
       if (!result.ok) {
+        // 安全边界拒绝(真实路径越界)给出明确本地化原因,不把英文原文抛给用户。
+        const denied = result.code === 'workspace-explorer/root-not-allowed'
+          || result.code === 'workspace-explorer/path-escapes-root'
         setSaveError(result.code === 'workspace-explorer/file-changed'
           ? `${t('edit.save.fail')}${t('edit.save.changed')}`
-          : `${t('edit.save.fail')}${result.error}`)
+          : denied
+            ? `${t('edit.save.fail')}${t('edit.save.notAllowed')}`
+            : `${t('edit.save.fail')}${result.error}`)
         return
       }
       const before = base ?? ''

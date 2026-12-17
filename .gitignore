@@ -5,3 +5,4 @@ node_modules/
 tools/smoke/failure.png
 tools/smoke/failure.json
 tools/repro/failure.json
+tools/screenshot/.vendor/

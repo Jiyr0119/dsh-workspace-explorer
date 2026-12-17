@@ -2,7 +2,7 @@
 
 **[English](README.md)** | [中文](README.zh.md)
 
-**File Search** (the right-sidebar tab label; the package keeps its original name).
+**File Search** (the right sidebar tab label; the package keeps its original name).
 
 [![License](https://img.shields.io/github/license/Jiyr0119/dsh-workspace-explorer)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
@@ -15,7 +15,7 @@
   ⭐ If you find this useful, give it a Star — it makes the author's day &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-workspace-explorer">★ Give a Star</a>
 </p>
 
-> A workspace file explorer for the DeepSeek Harness Web UI: a **“Workspace Files” capsule button in the session header** (feature name + folder icon, beside the Session log button) opens the explorer as a **native right-sidebar tab** — browse the current workspace's tree, search names and contents, and send canonical `@path` references to the model.
+> A workspace file explorer for the DeepSeek Harness Web UI: a **“File search” capsule button in the session header** (feature name + folder icon, beside the Session log button) opens the explorer as a **native right sidebar tab** — browse the current workspace's tree, search names and contents, and send canonical `@path` references to the model.
 
 Inspired by the VS Code / Cursor project tree, filling the gap of a missing directory view in DSH after workspaces are added.
 
@@ -28,7 +28,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 <details>
 <summary><b>Screenshots</b> · 截图</summary>
 
-*Files tab: the workspace tree docked in DSH's native right-sidebar tab.*
+*Files tab: the workspace tree docked in DSH's native right sidebar tab.*
 
 ![Files tab](assets/screenshots/panel.png)
 
@@ -58,7 +58,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 
 ## Features
 
-- 📂 **Session-header entry** — a **“Workspace Files” capsule button** (feature name + folder icon, same style as the native **Session log** button) sits in the session header and opens the explorer tab; `/files` and ⌘/Ctrl+Shift+E do the same, and older DSH builds fall back to the floating panel
+- 📂 **Session-header entry** — a **“File search” capsule button** (feature name + folder icon, same style as the native **Session log** button) sits in the session header and opens the explorer tab; `/files` and ⌘/Ctrl+Shift+E do the same, and older DSH builds fall back to the floating panel
 - 🗂 **Top tab bar** — switch between Files and Settings; the Settings page tunes behavior live (hide noise dirs, show sizes, reference format, panel width) and mirrors into DSH Settings → Workspace Explorer
 - 🗂 **Lazy-loading tree** — directories load on demand; noise dirs (`node_modules`, `.git`, `dist`, `__pycache__`, …) are hidden automatically
 - 🎨 **File-type icons** — filled, color-coded document badges per extension (TS / JS / Python / JSON / Markdown / image / config / shell, …); amber folders that brighten when expanded
@@ -69,7 +69,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - 🔍 **Name + content search** — file-name matches from the platform search, content hits from packaged ripgrep with `:line` chips and highlighted snippets
 - 👁 **Platform-native preview** — clicking a row opens DSH's own document preview (markdown, HTML, images, PDF, Office, Excel, incremental paging, `:line` jump); the plugin no longer renders its own viewer
 - ✏️ **Editing with conflict detection** — an accessible modal (opened from the row menu or the preview header) saves with `expectedVersion` + `expectedSize`, refuses to overwrite a file changed outside, and shows `+N −M` plus a unified diff after saving
-- 🗂 **Native right-sidebar tab** — the explorer docks as a first-class DSH right-sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; open it from the right-sidebar guide page, the ⌘/Ctrl+Shift+E shortcut, or `/files` (the header entry is opt-in)
+- 🗂 **Native right sidebar tab** — the explorer docks as a first-class DSH right sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; open it from the right sidebar guide page, the ⌘/Ctrl+Shift+E shortcut, or `/files` (the header entry is opt-in)
 - 🖱 **Platform context menu** — row actions (insert reference / insert content / open at line / copy path) are contributed to DSH's shared `file` and `directory` menus, so they also appear in file menus opened by other plugins, with the platform's focus, keyboard and dismissal behaviour
 - 🔄 **Live refresh** — expanded directories follow `workspaceFiles.changes`, so external edits show up without pressing refresh
 - 🌍 **Eight languages** — zh, en and the six DSH built-in locales (ja, es, fr, de, ru, pt), with a parity test so no locale falls back to a raw key
@@ -82,11 +82,12 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - 🧾 **Changes this turn** — a group above the tree lists the files changed in the current turn (platform `workspace/changes`), each row insertable/previewable like any other
 - 📎 **Real attachments on drag** — dragging an image/PDF into the composer attaches the real file (16 MB cap); text files still insert a reference
 - 🔗 **Clickable references** — inserted `@` mentions use the platform tokenizer's canonical form, so after sending they render as file cards that open the native preview
-- 🎯 **Jump to a search hit** — click the `:line` chip of a content hit to open the file at that line in DSH's native right-sidebar preview (`openResource(address, { params: { line } })`)
+- 🎯 **Jump to a search hit** — click the `:line` chip of a content hit to open the file at that line in DSH's native right sidebar preview (`openResource(address, { params: { line } })`)
+- 🕘 **Recent files** — files you open in the preview or insert as a reference are remembered per session (newest first, max 8) in a collapsible **Recent files** group above the tree, so you can reopen or re-insert them after switching tabs, collapsing the sidebar or reloading; the group has a one-click clear action
+- 🩹 **Recoverable load errors** — when a directory fails to load, the panel shows a localized reason (including an explicit message when the platform workspace file channel is unavailable) and an inline **Retry** that reloads just that directory
+- 🔎 **Clear empty and search states** — an empty folder says so instead of rendering a blank tree; name search shows progress instead of flashing "no matches"; a no-result search offers **Clear search**, and the search box resets with Escape; the search box and workspace selector both have accessible labels
 - 🛡 **Platform-native file access** — directory listing, paged reads, binary detection and name search go through the official `workspaceFiles` Remote (Session-bound, sandbox-aware)
 - 🔌 **Host is a first-class Remote** — saving and content search are methods of this plugin's own `workspaceExplorer` Remote namespace instead of hand-rolled `/dsh-we/api/*` HTTP routes; the platform Gateway owns peer identity, authorization, argument plumbing and cancellation, and the plugin no longer needs the HTTP carrier at all
-- 🌐 **i18n** — zh/en dictionaries registered through DSH's locale service; the panel follows the DSH UI language
-
 ## Quick Start
 
 ### Installation & usage
@@ -110,7 +111,7 @@ A *dynamic Cordis plugin*: no build step, no config changes — useful for quick
 2. Paste the whole [`dynamic/host.js`](./dynamic/host.js) into **Host code**.
 3. Paste the whole [`dynamic/client.js`](./dynamic/client.js) into **Client code**.
 4. `cordis_run` to activate; authorize on the Run card when it first appears.
-5. Open **File Search** from the right-sidebar guide page, ⌘/Ctrl+Shift+E, or `/files` → expand directories → click a file, or drag it into the composer, then send.
+5. Open **File Search** from the right sidebar guide page, ⌘/Ctrl+Shift+E, or `/files` → expand directories → click a file, or drag it into the composer, then send.
 
 > ℹ️ **pnpm note**: modern pnpm (9/10) refuses to add a dependency at the workspace root (`ERR_PNPM_ADDING_TO_ROOT`), hence the `-w` flag above. Alternative: create `~/.dsh/profiles/web/.npmrc` containing `ignore-workspace-root-check=true`.
 
@@ -120,7 +121,7 @@ See [`docs/install.md`](./docs/install.md) for details, and [`ROADMAP.md`](./ROA
 
 ### Usage
 
-1. Open **File Search** from the right-sidebar guide page, with ⌘/Ctrl+Shift+E, or by typing `/files`; it docks as a tab in the right sidebar. (Settings → Show header entry re-adds a session-header pill if you prefer a visible button.)
+1. Open **File Search** from the right sidebar guide page, with ⌘/Ctrl+Shift+E, or by typing `/files`; it docks as a tab in the right sidebar. (Settings → Show header entry re-adds a session-header pill if you prefer a visible button.)
 2. Expand directories to browse files.
 3. Click a file, or drag it into the composer, then send.
 4. Use the **Settings** tab at the top of the panel (or DSH Settings → Workspace Explorer) to adjust panel behavior.
@@ -135,6 +136,8 @@ dsh-workspace-explorer/
 ├── LICENSE               # MIT
 ├── CHANGELOG.md          # Release notes
 ├── package.json          # Manifest: dsh.bundle.patch + dsh.client + engines.dsh
+├── icon.svg              # Plugin Manager / bundle details icon
+├── locale/               # Display metadata: en/zh title, description and detail document
 ├── demo/
 │   ├── index.html        # Interactive mock preview (GitHub Pages)
 │   └── preview.gif       # Demo animation (README)
@@ -170,7 +173,7 @@ dsh-workspace-explorer/
 
 ## Version
 
-Current version **v0.13.0**; the host half has since moved to DSH 0.14's **zero-HTTP-route** shape (unreleased): the panel is a native right-sidebar tab, listing/reads/name search go through `ctx.remote.workspaceFiles`, live refresh uses `workspaceFiles.changes`, saving and content search are the plugin's own `ctx.remote.workspaceExplorer` Remote methods, row actions are contributed to DSH's shared `file` / `directory` context menus, and panel settings live in the DSH settings domain (saved to the current Profile, editable from DSH 设置 → 工作区文件).
+Current version **v0.21.0**: the host half uses DSH's **zero-HTTP-route** shape (the panel is a native right sidebar tab, listing/reads/name search go through `ctx.remote.workspaceFiles`, live refresh uses `workspaceFiles.changes`, saving and content search are the plugin's own `ctx.remote.workspaceExplorer` Remote methods, row actions are contributed to DSH's shared `file` / `directory` context menus, and panel settings live in the DSH settings domain). v0.21.0 adds the unified display metadata (icon, en/zh locale metadata, one-image detail page), the **Recent files** group, recoverable directory-load errors and clearer empty/search states.
 See [CHANGELOG.md](./CHANGELOG.md) for release notes.
 
 ## Roadmap
@@ -205,10 +208,17 @@ Focused on the two lines that actually matter to the product: the **read path** 
 - [x] **Open file → sidebar preview** — row context menu opens the native file preview in the right sidebar (`dsh-resource://file/session/<sessionId>/<path>` → `sidebarRight.openResource`)
 - [x] **Crash isolation (plugin self-protection)** — client `apply` fully wrapped in try/catch + render error boundaries on all mount points; a plugin-internal exception can no longer fail DSH's web boot
 
+**Delivered ✅ — v0.21.0 (display metadata + recent files)**
+
+- [x] **Unified display metadata** — package-root `icon.svg`, `locale/en.json` + `locale/zh.json` (`meta.title` / `meta.description` / `meta.detail`), `docs/DETAIL.md` + `docs/DETAIL.zh.md` and a text-free `docs/preview.svg`; all exported/packaged for Plugin Manager
+- [x] **Recent files** — per-session collapsible group above the tree (MRU, max 8) with keyboard navigation and a clear action
+- [x] **Recoverable load errors** — localized reason + inline retry per directory
+- [x] **Empty / search state polish** — empty-folder message, name-search progress, clear-search action, Escape-to-reset and accessible labels
+
 **Parked backlog** (do when real demand shows up)
 
-- Recent files / favorites
-- Draggable / resizable panel that remembers position; full keyboard navigation
+- Favorites (pinned files); recent files shipped in v0.21.0
+- Draggable / resizable panel that remembers position
 - Virtual scrolling (huge dirs); light/dark theme regression checks; Playwright e2e
 
 **Upstream-dependent chores**

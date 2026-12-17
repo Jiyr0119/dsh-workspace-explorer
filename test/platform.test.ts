@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   childRel, currentFileDragFace, EXPLORER_CONTRIBUTION, EXPLORER_NAMESPACE, explorerHostFace, isInsideRoot,
-  isNotTextCode, joinPages, normalizeRoot, NOT_TEXT_CODE, remoteChangesSummary, remoteContentSearch,
+  isNotTextCode, joinAbsolute, joinPages, normalizeRoot, NOT_TEXT_CODE, remoteChangesSummary, remoteContentSearch,
   remoteReadBytes, remoteWrite, setExplorerFace, setFileDragFace, toPlatformEntries,
 } from '../src/client/platform'
 import type { ExplorerFace, ExplorerRemoteLike, FileDragFace } from '../src/client/platform'
@@ -10,8 +10,20 @@ import type { WorkspaceFileText } from '@deepseek-ai/dsh-api-workspace-files/typ
 describe('normalizeRoot / childRel / isInsideRoot', () => {
   it('strips trailing separators but keeps the root itself', () => {
     expect(normalizeRoot('/a/b/')).toBe('/a/b')
-    expect(normalizeRoot('/')).toBe('')
+    // D6:文件系统根必须保留为 '/',否则 root='/' 的最近分组与路径拼接全部失效
+    expect(normalizeRoot('/')).toBe('/')
+    expect(normalizeRoot('///')).toBe('/')
+    expect(normalizeRoot('')).toBe('')
     expect(normalizeRoot('/a')).toBe('/a')
+  })
+
+  it('joins absolute roots without doubling separators (including the filesystem root)', () => {
+    expect(joinAbsolute('/ws/proj', 'src/a.ts')).toBe('/ws/proj/src/a.ts')
+    expect(joinAbsolute('/ws/proj/', 'src/a.ts')).toBe('/ws/proj/src/a.ts')
+    expect(joinAbsolute('/', 'src/a.ts')).toBe('/src/a.ts')
+    expect(joinAbsolute('/', '')).toBe('/')
+    expect(joinAbsolute('', 'src/a.ts')).toBe('src/a.ts')
+    expect(joinAbsolute('/ws', '/src/a.ts')).toBe('/ws/src/a.ts')
   })
 
   it('joins a child relative path', () => {
@@ -25,6 +37,9 @@ describe('normalizeRoot / childRel / isInsideRoot', () => {
     expect(isInsideRoot('/ws', '/wsx')).toBe(false)
     expect(isInsideRoot('/ws', '/other/a')).toBe(false)
     expect(isInsideRoot('', '/ws')).toBe(false)
+    // 文件系统根包含所有绝对路径
+    expect(isInsideRoot('/', '/etc')).toBe(true)
+    expect(isInsideRoot('/', '/')).toBe(true)
   })
 })
 

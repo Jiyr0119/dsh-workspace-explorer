@@ -14,6 +14,7 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { ensureReactVendor } from './react-vendor.mjs'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
@@ -38,7 +39,10 @@ const MIME = {
  * @param {number} [port] - 0 picks an ephemeral port.
  * @returns {Promise<{server: import('node:http').Server, origin: string}>}
  */
-export function startServer(port = 0) {
+export async function startServer(port = 0) {
+  // React 19 ships no UMD build, so the harness page's globals are bundled here
+  // (cached under tools/screenshot/.vendor, keyed by the installed version).
+  await ensureReactVendor()
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')

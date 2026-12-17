@@ -8,7 +8,7 @@
  * 3. 服务级门禁:内容搜索在根不允许 / 没有子进程服务时给出稳定错误码。
  */
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, chmod, lstat, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, chmod, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
@@ -217,6 +217,63 @@ describe('writeWorkspaceFile safety', () => {
     }
   })
 
+  it('rejects a requested root that is a symlink escaping the allowlist (M5)', async () => {
+    const root = await workspace()
+    const outside = await workspace()
+    try {
+      await symlink(outside, join(root, 'link'))
+      await expect(writeWorkspaceFile({ root: join(root, 'link'), rel: 'x.txt', content: 'pwn' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+      // 工作区外不能出现任何写入
+      await expect(readFile(join(outside, 'x.txt'), 'utf-8')).rejects.toThrow()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a multi-hop root symlink chain that escapes the allowlist (M5)', async () => {
+    const root = await workspace()
+    const outside = await workspace()
+    try {
+      await symlink(join(root, 'hop2'), join(root, 'hop1'))
+      await symlink(outside, join(root, 'hop2'))
+      await expect(writeWorkspaceFile({ root: join(root, 'hop1'), rel: 'x.txt', content: 'pwn' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('still writes through a symlinked root that resolves inside the allowlist', async () => {
+    const root = await workspace()
+    try {
+      await mkdir(join(root, 'real'), { recursive: true })
+      await symlink(join(root, 'real'), join(root, 'link'))
+      const result = await writeWorkspaceFile({ root: join(root, 'link'), rel: 'x.txt', content: 'ok' }, { roots: [root] })
+      expect(result.path).toBe(join(root, 'link', 'x.txt'))
+      expect(await readFile(join(root, 'real', 'x.txt'), 'utf-8')).toBe('ok')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a target behind a symlinked directory inside the root (M5)', async () => {
+    const root = await workspace()
+    const outside = await workspace()
+    try {
+      await writeFile(join(outside, 'secret.txt'), 'secret')
+      await symlink(outside, join(root, 'linkdir'))
+      await expect(writeWorkspaceFile({ root, rel: 'linkdir/secret.txt', content: 'x' }, { roots: [root] }))
+        .rejects.toMatchObject({ code: 'workspace-explorer/path-escapes-root' })
+      expect(await readFile(join(outside, 'secret.txt'), 'utf-8')).toBe('secret')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
   it('refuses content above the 8MB cap', async () => {
     const root = await workspace()
     try {
@@ -258,6 +315,21 @@ describe('writeWorkspaceFile safety', () => {
       expect(result.size).toBe(6)
       expect(await readFile(join(root, 'a.txt'), 'utf-8')).toBe('abcdef')
       expect(result.version).toBe(versionOf(await lstat(join(root, 'a.txt'))))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('accepts the opaque workspace-files version token the client read from the platform', async () => {
+    const root = await workspace()
+    try {
+      await writeFile(join(root, 'a.txt'), 'abc')
+      // 平台 `workspaceFiles.read` 返回的 version(BigIntStats 派生,客户端原样透传)。
+      const info = await stat(join(root, 'a.txt'), { bigint: true })
+      const platformVersion = `${String(info.dev)}:${String(info.ino)}:${String(info.size)}:${String(info.mtimeNs)}:${String(info.ctimeNs)}`
+      const result = await writeWorkspaceFile({ root, rel: 'a.txt', content: 'abcdef', expectedVersion: platformVersion }, { roots: [root] })
+      expect(result.size).toBe(6)
+      expect(await readFile(join(root, 'a.txt'), 'utf-8')).toBe('abcdef')
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -376,6 +448,36 @@ describe('service-level gating', () => {
     const { service } = serviceWith({ sandboxPolicy: { workspaceRoot: '/deployment-root' } })
     await expect(service.contentSearch({ root: '/etc', query: 'x' }, new AbortController().signal))
       .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+  })
+
+  it('refuses contentSearch through a root symlink that leaves the workspace (M5)', async () => {
+    const root = await workspace()
+    const outside = await workspace()
+    try {
+      await writeFile(join(outside, 'secret.txt'), 'password')
+      await symlink(outside, join(root, 'link'))
+      const { service } = serviceWith({ sandboxPolicy: { workspaceRoot: root } })
+      // 没有 subprocess 时也要先被根复核拦下(不能先报 search-unavailable)
+      await expect(service.contentSearch({ root: join(root, 'link'), query: 'password' }, new AbortController().signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('accepts a root symlink that resolves inside the workspace for contentSearch', async () => {
+    const root = await workspace()
+    try {
+      await mkdir(join(root, 'real'), { recursive: true })
+      await symlink(join(root, 'real'), join(root, 'link'))
+      const { service } = serviceWith({ sandboxPolicy: { workspaceRoot: root } })
+      // 根复核通过后才会走到「宿主没有 subprocess」这条门禁,说明软链未被误杀
+      await expect(service.contentSearch({ root: join(root, 'link'), query: 'x' }, new AbortController().signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/search-unavailable' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('reports search-unavailable when the host has no subprocess service', async () => {

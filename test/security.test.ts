@@ -6,11 +6,12 @@
  * 校验),所以覆盖必须完整。
  */
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  isRootAllowed, isSymlinkTarget, isUnderBase, resolveRel, resolveRootPath, staysInsideRoot,
+  canonicalPathForCompare, isRootAllowed, isSymlinkTarget, isUnderBase, isUnderRealPath,
+  resolveAllowedRealRoot, resolveRel, resolveRootPath, staysInsideRealRoot, staysInsideRoot,
 } from '../src/host/remote'
 
 describe('resolveRootPath', () => {
@@ -163,5 +164,63 @@ describe('isSymlinkTarget', () => {
     } finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+})
+
+/**
+ * M5 回归:请求的根本身是符号链接时,旧的「以请求 root 的 realpath 为锚点」
+ * 会把 /ws/link -> /tmp/out 判成根内。修复后必须锚定在**允许根**的真实路径上。
+ */
+describe('root symlink escape (M5)', () => {
+  it('rejects a requested root that is a symlink pointing outside the allowlist', async () => {
+    const registered = await mkdtemp(join(tmpdir(), 'dshwe-ws-'))
+    const outside = await mkdtemp(join(tmpdir(), 'dshwe-out-'))
+    try {
+      await symlink(outside, join(registered, 'link'))
+      expect(await resolveAllowedRealRoot([registered], join(registered, 'link'))).toBeNull()
+      // 目标本身也必须在允许根的真实路径内
+      expect(await staysInsideRealRoot(await realpath(registered), join(registered, 'link', 'x.txt'))).toBe(false)
+    } finally {
+      await rm(registered, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a multi-hop symlink chain that leaves the workspace', async () => {
+    const registered = await mkdtemp(join(tmpdir(), 'dshwe-ws-'))
+    const outside = await mkdtemp(join(tmpdir(), 'dshwe-out-'))
+    try {
+      await symlink(join(registered, 'hop2'), join(registered, 'hop1'))
+      await symlink(outside, join(registered, 'hop2'))
+      expect(await resolveAllowedRealRoot([registered], join(registered, 'hop1'))).toBeNull()
+    } finally {
+      await rm(registered, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps accepting a root symlink that resolves inside the workspace', async () => {
+    const registered = await mkdtemp(join(tmpdir(), 'dshwe-ws-'))
+    try {
+      await mkdir(join(registered, 'real'), { recursive: true })
+      await symlink(join(registered, 'real'), join(registered, 'link'))
+      const allowed = await resolveAllowedRealRoot([registered], join(registered, 'link'))
+      expect(allowed).not.toBeNull()
+      expect(allowed?.realRoot).toBe(await realpath(registered))
+      expect(await staysInsideRealRoot(allowed?.realRoot ?? '', join(registered, 'link', 'new.txt'))).toBe(true)
+    } finally {
+      await rm(registered, { recursive: true, force: true })
+    }
+  })
+
+  it('normalizes Unicode and can compare case-insensitively on demand', () => {
+    const composed = '/ws/caf\u00e9'
+    const decomposed = '/ws/cafe\u0301'
+    // macOS 的 NFD/NFC 两种写法必须视为同一个路径
+    expect(isUnderRealPath(composed, `${decomposed}/a.ts`)).toBe(true)
+    // Windows 风格的大小写不敏感开关(显式传入便于跨平台单测)
+    expect(isUnderRealPath('/WS/Proj', '/ws/proj/a.ts', true)).toBe(true)
+    expect(isUnderRealPath('/WS/Proj', '/ws/proj/a.ts', false)).toBe(false)
+    expect(canonicalPathForCompare(decomposed)).toBe(composed)
   })
 })

@@ -1,5 +1,64 @@
 # Changelog
 
+## [v0.21.1] - 2026-12-17 — 崩溃安全:slot 注册不再中止 apply / crash-safe slot registration
+
+### 修复 Fixed
+
+- **二次装载不再让整个 apply 中止** — 6 处 apply 期直注册(`conversation.session.header.utilities` / `sidebar.footer.action` / `shell.overlay`×2 / `conversation.input.dock` / `settings.section`)改走统一的 `registerSlot()`:显式 `priority: 0`、`ctx.effect` 管理 inject disposer、单点注册失败只在 `cb` 内留痕(绝不 rethrow)。此前 dshmarket 双装载或组合重复行时,平台 SlotCore 对同一 cell 同 priority 的重复注册会同步 throw,第一个 throw 就冒到 apply 外壳被吞掉,其后的编辑宿主/设置页/dock 桥全部静默消失 / **A second mount no longer aborts the whole apply**: the six apply-time slot registrations now go through `registerSlot()` — explicit priority, effect-managed disposer, and per-registration failure containment that never rethrows (the delayed `slots.inject` path turns rethrows into an uncatchable `queueMicrotask` crash).
+- **keyed 右侧栏槽补幂等与显式 priority** — `sidebar.right.pane.tab` / `.title`(key 为包名)现在由 `registerSlot()` 登记:重复 apply 不再产生同 key 同 priority 的第二条,dispose 真正执行且卸载后可重新挂载;`contextMenu.icon`(×6)、`sidebar.right.tab.document.actions` 同步收口 / the keyed tab slots are idempotent on repeated apply and dispose for real; the context-menu icons and document-preview actions use the same wrapper.
+- **延迟声明路径不再裸抛** — 注册失败在 `slots.inject` 回调内部就地接住:槽 owner 晚于本插件 apply(如 `sidebar.right.tab.document.actions` 的文档预览)时,不会再被 platform registry 变成 `queueMicrotask` 异常拖垮 web boot / registration failures are contained inside the inject callback, so a slot owner declared after this plugin's `apply` can no longer escalate into an uncatchable boot crash.
+- **补全 slot owner 包注入** — `dsh.client.inject` 增加 `@deepseek-ai/dsh-client-ui-settings-general`(`settings.section` 的声明方)与 `@deepseek-ai/dsh-client-ui-sidebar-documentpreview`(`sidebar.right.tab.document.actions` 的声明方),让这些槽在本插件 apply 前已声明,注册走同步路径 / two owner packages added to `dsh.client.inject` so those slots are declared before this plugin applies.
+
+### 测试 Tests
+
+- 新增 `test/slot-ledger.ts`:复刻 DSH 0.3.0-rc.3 SlotCore 的 single/keyed/list 语义(同 cell 同 priority throw、priority 升序最低者渲染、槽声明晚于 apply 的延迟回调),替换此前「inject 立即执行 + register 只记录」的桩 / a faithful SlotCore double instead of a yes-man stub.
+- 新增 `test/client-slots.test.ts`(6 例):15 个注册点显式 priority、平台先/插件先两种注册顺序、重复 apply + dispose + 重新挂载、单点注册失败不中止后续、owner 晚声明后再注册与卸载、账本语义自检 / six regression tests covering priority, both registration orders, repeated apply + dispose + remount, failure isolation, late owner declaration, and ledger fidelity.
+
+### 验证 Verification
+
+- `npm test`:378 例 / 30 个文件全绿(0.21.0 为 372 例 / 29 个文件,只增不减)。
+- `npm run typecheck` / `npm run build` / `npm run smoke`:全绿,真 Chrome 冒烟 11/11;`lib/` 已重建(含 `lib/types/client/slots.d.ts`)。
+
+## [v0.21.0] - 2026-12-17 — 展示元数据 + 最近打开 / display metadata + recent files
+
+### 新增 Added
+
+- **统一展示元数据** — 包根新增 `icon.svg`(36×36 文件夹 + 文件树线稿)、`locale/en.json` / `locale/zh.json`(`meta.title` / `meta.description` / `meta.detail`)与 `docs/DETAIL.md` / `docs/DETAIL.zh.md` + 无文字配图 `docs/preview.svg`;`package.json` 增加 `./icon`、`./locale/*.json` 导出,并把 `icon.svg`、`locale` 加入 `files`。插件管理器里的标题/描述/图标/详情页不再回退成 npm 包名与默认图形 / **Display metadata**: a package-root icon, en/zh locale metadata with a single-image detail document, exported through `./icon` and `./locale/*.json`.
+- **「最近打开」分组** — 点击文件打开平台预览、或在行尾按钮插入引用后,该文件进入树顶「最近打开」分组(MRU,最多 8 个);按 Session 持久化到 localStorage,切 tab / 折叠侧栏 / 刷新后仍在,可一键清空。最近行与普通文件行共享预览、右键菜单、拖拽与插入动作,键盘 ↑↓ / → / ← 可进入和收起分组 / **Recent files**: opened or inserted files are remembered per session (newest first, max 8) in a collapsible group above the tree, reachable by keyboard and clearable.
+- **目录加载失败可恢复** — 失败原因以本地化文案展示(已知的「平台文件通道不可用」有专门说明),并提供「重试」按钮原地重载该目录,不必收起目录、切换工作区或重开面板 / **Recoverable directory errors**: a localized reason plus an inline **Retry** that reloads just that directory.
+- **空态与搜索态打磨** — 空目录显示「此文件夹为空」;按名搜索进行中显示进度,不再先闪一下「没有匹配」;搜索无结果时提供「清除搜索」按钮,搜索框支持 Esc 清空;工作区下拉与搜索框补上可读的 `aria-label` / **Empty and search states**: an explicit empty-folder message, name-search progress, a clear-search action, Escape to reset the field, and proper labels on the search box and workspace selector.
+
+### 验证 Verification
+
+- `npm test`:340 例 / 26 个文件全绿(node 与 jsdom 两个项目;新增最近文件单测 12 例、DOM 用例 10 例、展示元数据守卫 9 例)。
+- `npm run typecheck` / `npm run build`:全绿;`lib/` 已包含新代码(`lib/types/client/recent.d.ts` 等)。
+- 元数据自检:`node` 解析两个 locale JSON;`xmllint --noout icon.svg docs/preview.svg` 通过;两个 DETAIL 文件均为单行图片。
+
+## [v0.20.0] - 2026-12-15 — 适配 DSH 0.3.0-rc.1 + React 19 / adapt to DSH 0.3.0-rc.1 and React 19
+
+### 兼容 Compatibility
+
+- **`engines.dsh` 升到 `>=0.3.0-rc.1 <0.4.0-0`** — 旧的 `>=0.2.2-rc.5 <0.3.0-0` 会让 0.3.0-rc.1 的安装直接以 `incompatible-version` 拒绝整个 bundle(与 0.2.2 线不再共用一套安装判据) / **`engines.dsh` now accepts `0.3.0-rc.1`**; the old range made the bundle fail installation with `incompatible-version` on the 0.3 line.
+- **React 19 客户端** — Web/Desktop 组合由 React 18.3 换成 React 19.3,`react`/`react-dom`/`@types/react`/`@types/react-dom` 随之升到 19.3,`@deepseek-ai/cordis` 升到 `~4.2.0`,全部 `@deepseek-ai/dsh-*` devDeps 与运行时同为 `0.3.0-rc.1`。按升级指南核对过 `useRef` 必填初值、`JSX` 全局命名空间移除、函数组件 `defaultProps` 移除等 React 19 破坏点,本包没有命中 / **React 19 client** — deps now match the 0.3.0-rc.1 runtime; the React 19 removals the upgrade guide lists (`useRef` argument, global `JSX`, function-component `defaultProps`) were checked and none is used here.
+- **`@testing-library/jest-dom` 与本机 vitest 4 的 peer 冲突** — 沿用仓库既有的 `npm install --legacy-peer-deps`;新平台的 `@deepseek-ai/dsh-error` 会被漏装并让 `atomic-write` / `typert-protocol` 的导入在测试里失败,所以把它显式加进 devDeps / the platform peer `@deepseek-ai/dsh-error` is now an explicit devDep, because legacy peer resolution would otherwise leave it out and break imports of `atomic-write` / `typert-protocol` under vitest.
+
+### 调试工具 Dev tooling
+
+- **截图/冒烟 harness 支持 React 19** — React 19 不再发布 UMD 构建,`tools/screenshot/harness.html` 原先从 `node_modules/react/umd/*` 取全局。新增 `tools/screenshot/react-vendor.mjs`,用 rolldown 把 `react`、`react-dom`(含 `client`)与真实的 `react/jsx-runtime` 打包成 `.vendor/react.js`(按安装版本缓存,已 gitignore),`serve.mjs` 起服务前自动生成;harness 优先使用真实 JSX runtime,不再依赖手写的 `createElement` shim / **the harness runs on React 19**: no UMD builds exist any more, so `react-vendor.mjs` bundles the real globals with rolldown and `serve.mjs` builds them before serving.
+
+### 修复 Fixed
+
+- **编辑器保存一律报「文件已被外部修改」** — 编辑器打开时把平台 `workspaceFiles.read` 的 `version` 原样当作 `expectedVersion` 发回,而平台把它定义为 opaque token(`dev:ino:size:mtimeNs:ctimeNs`,由 `dsh-util-file-operations` 生成),本插件 Host 却用 `size:mtimeMs` 比较,于是每次保存都判成冲突、文件永远写不回去。Host 现在同时接受两种 token(自己的 `size:mtimeMs` 与平台的 BigIntStat 格式),并保留「不匹配即拒绝」的冲突检测 / **Every save reported an external modification**: the editor passed the platform's opaque `workspaceFiles.read` version as `expectedVersion`, but the Host compared it with its own `size:mtimeMs` token. The Host now accepts both formats (still refusing real conflicts), verified end-to-end in a live 0.3.0-rc.1 profile.
+
+### 验证 Verification
+
+- `npm test`:309 例 / 22 个文件全绿(React 19 + rc.1 平台包)。
+- `npm run typecheck` / `npm run build` / `npm run repro` / `npm run smoke`:全绿,真 Chrome 冒烟 11/11。
+- **真机装载**:在隔离的 0.3.0-rc.1 profile 中以 `file:` 安装本包启动 Web,客户端零 console 错误,日志确认 `workspaceExplorer` Remote 挂载、`sidebarRightTabs` 原生 tab 注册、`/files` 命令、`@` 触发源、`configForms` 设置持久化、`fileDrag` 全部就绪;并在真实 UI 里跑通目录列举(平台 `workspaceFiles`)、内容搜索(本包 `contentSearch` Remote)与编辑保存(本包 `write` Remote) / **live install**: booted a throwaway 0.3.0-rc.1 profile with this package installed via `file:`; zero console errors, and the real UI listed the tree, ran a content search through this package's `contentSearch` Remote and saved an edit through its `write` Remote.
+
+> 注意:本版**只支持 0.3.0 线**(0.3.0-rc.1 起)。仍在 0.2.2 线的部署请继续用 0.19.0。
+> Note: this release targets the 0.3 line only (0.3.0-rc.1+); 0.2.2 deployments should stay on 0.19.0.
+
 ## [v0.19.0] - 2026-12-02 — 可复现构建 + 真浏览器冒烟 / reproducible build + browser smoke
 
 ### 修复 Fixed

@@ -58,13 +58,14 @@
 
 ## 功能特性
 
+- 📂 **会话头部入口** — 会话头部有一个「文件检索」胶囊按钮(功能名 + 文件夹图标,与原生「会话日志」按钮同款),点开即打开本插件标签页；`/files` 与 ⌘/Ctrl+Shift+E 同理,旧版 DSH 自动回退为浮层面板
 - 🗂 **原生右侧栏 tab** — 从右侧栏引导页选「文件检索」、按 ⌘/Ctrl+Shift+E、或输入 `/files` 打开本插件的一等 tab(`ctx.sidebarRight.openTab`):可停靠、浮出、全屏、分栏,布局按会话持久化,并继承平台的揭示发光、`aria-current`、焦点管理与窄屏布局(旧组合自动退回浮层);会话头部入口默认关闭,可在设置里打开
-- 🗂 **顶部 Tab 栏** — tab 内点「文件 / 设置」切换页面;设置页实时调节行为(隐藏噪声目录、显示大小、引用格式、面板宽度),并同步进 DSH 设置 → 工作区文件
+- 🗂 **顶部 Tab 栏** — tab 内点「文件 / 设置」切换页面;设置页实时调节行为(隐藏噪声目录、显示大小、引用格式、面板宽度),并同步进 DSH 设置 → 工作区资源管理器
 - 🗂 **懒加载展开** — 目录按需加载,自动隐藏 `node_modules` / `.git` / `dist` / `__pycache__` 等噪声目录
 - 🎨 **文件类型图标** — 按扩展名着色的实心文档徽标(TS / JS / Python / JSON / Markdown / 图片 / 配置 / 脚本等),目录为琥珀色文件夹、展开态高亮
 - 🌍 **8 种语言** — 中文、英文 + DSH 内置的日/西/法/德/俄/葡,并有语言一致性测试保证不漏词成键名
 - ⌨️ **快捷键命令** — `workspace.explorer.open`(⌘/Ctrl+Shift+E)打开工作区文件 tab,可自定义、可在命令面板搜索
-- 💾 **记住浏览位置** — 根目录 / 展开项 / 搜索词 / 当前 tab 按会话持久化,切 tab、折叠侧栏、刷新后都能回到原处(原生 tab 加 `keepMounted`)
+- 💾 **记住浏览位置** — 根目录 / 展开项 / 搜索词 / 当前 tab 按会话持久化,切 tab、折叠右侧栏、刷新后都能回到原处(原生 tab 加 `keepMounted`)
 - ♿ **真正的 ARIA tree** — `tree`/`treeitem` 语义 + roving tabindex + 完整方向键导航(↑↓ / → / ← / Home / End);行内插入按钮与命中行号改为鼠标操作,键盘等价路径是 P 键与右键菜单
 - 🚀 **大仓库不卡** — 单次最多渲染 800 行并支持「显示更多」,行样式用 `content-visibility` 跳过视口外渲染
 - ⌨️ **`/files` 命令** — 从 `/` 菜单直接打开面板,不会把命令当消息发出去(action 型命令)
@@ -72,7 +73,14 @@
 - 🧾 **「本轮改动」分组** — 面板顶部列出本轮改动的文件(平台 `workspace/changes`),每行都能像普通行一样插入引用与预览
 - 📎 **拖拽真附件** — 图片/PDF 拖进输入框会变成真实附件(16 MB 上限);文本文件仍插入 `@` 引用
 - 🔗 **引用即卡片** — 插入的 `@` 引用采用平台 tokenizer 的规范形式,发送后渲染为可点击的文件卡片,打开同一个原生预览
+- 🎯 **跳到搜索命中** — 点内容命中的 `:line` 行号胶囊,在 DSH 原生右侧栏预览中打开该文件并定位到该行(`openResource(address, { params: { line } })`)
 - 🖱 **平台右键菜单** — 行右键不再是自绘菜单,而是注册进 DSH 共享的 `file` / `directory` 菜单(插入引用 / 插入内容 / 跳到该行 / 复制路径);定位、焦点、Escape、方向键、Shift+F10、点外部关闭与失败提示都由平台负责,同一套动作也会出现在其它插件的文件菜单里
+- 🔄 **实时刷新** — 已展开目录跟随 `workspaceFiles.changes`,外部改动无需点刷新即可出现
+- 🕘 **「最近打开」分组** — 打开预览或插入引用过的文件会进入树顶「最近打开」分组(最新在前,最多 8 个);按会话持久化,切 tab、折叠右侧栏或刷新后仍在,可一键清空;最近行与普通文件行共享预览、右键菜单、拖拽与插入动作,键盘 ↑↓ / → / ← 可进入和收起
+- 🩹 **加载失败可重试** — 目录加载失败时给出本地化原因(平台文件通道不可用时有明确说明),并提供行内「重试」原地重载该目录
+- 🔎 **空态与搜索态** — 空目录显示「此文件夹为空」而不是一片空白;按名搜索进行中显示进度,不再先闪「没有匹配」;无结果时提供「清除搜索」,搜索框支持 Esc 清空;搜索框与工作区下拉都有可读的无障碍标签
+- 🛡 **走平台原生文件访问** — 目录列表、分页读取、二进制识别与按名搜索都走官方 `workspaceFiles` Remote(绑定会话、感知沙箱)
+- 🔌 **Host 是一等 Remote** — 保存与内容搜索是本插件自己的 `workspaceExplorer` Remote 命名空间方法,而不是手写 `/dsh-we/api/*` HTTP 路由;对端身份、授权、参数传递与取消由平台 Gateway 负责,插件不再需要 HTTP 载体
 - 🖱 **点击预览,按需插入** — 点击文件行打开平台文档预览;行尾按钮 / 拖拽 / 多选插入 / 右键菜单会把规范的 `@路径` 引用追加到输入框
 - 🖱 **拖拽插入** — 文件拖到输入框内任意位置在光标处插入(带全屏虚线提示),拖到其他位置则追加到末尾;**目录也可拖拽**,松开即插入 `@目录/` 引用
 - 🖱 **多选批量插入** — Shift / ⌘ 点击多选,一键把所选行批量插入为 `@` 引用
@@ -80,8 +88,6 @@
 - 🔍 **文件名 + 内容搜索** — 文件名走平台搜索,内容命中来自内置 ripgrep,带 `:line` 行号与高亮片段
 - 👁 **平台原生预览** — 点击行打开 DSH 自带的文档预览(markdown / HTML / 图片 / PDF / Office / Excel、增量分页、`:line` 跳行);插件不再自绘查看器
 - ✏️ **带冲突检测的编辑** — 可访问的模态(从行右键或预览头部打开)以 `expectedVersion` + `expectedSize` 保存,文件被外部修改时拒绝覆盖,保存后显示 `+N −M` 与 unified diff
-- 🌐 **国际化** — 通过 DSH locale 服务注册中/英词典,面板跟随 DSH 界面语言切换
-
 ## 快速开始
 
 ### 安装与使用
@@ -105,7 +111,7 @@ dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 2. 将 [`dynamic/host.js`](./dynamic/host.js) 全文粘贴到 **Host 代码**
 3. 将 [`dynamic/client.js`](./dynamic/client.js) 全文粘贴到 **Client 代码**
 4. `cordis_run` 激活,首次出现 Run 卡时点击授权
-5. 点击会话头部**「工作区文件」胶囊**(名称 + 文件夹图标)→ 展开目录 → 点击文件,或拖进输入框,然后发送
+5. 点击会话头部**「文件检索」胶囊**(名称 + 文件夹图标)→ 展开目录 → 点击文件,或拖进输入框,然后发送
 
 > ℹ️ **pnpm 提示**:现代 pnpm(9/10)会拒绝在 workspace root 直接 add(`ERR_PNPM_ADDING_TO_ROOT`),故命令带 `-w`。另一种做法:在 `~/.dsh/profiles/web/.npmrc` 写入 `ignore-workspace-root-check=true`。
 
@@ -115,10 +121,10 @@ dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 
 ### 使用
 
-1. 点击会话头部右上角的**「工作区文件」胶囊按钮**(功能名称 + 文件夹图标,与 Session log 按钮同排)打开弹窗
+1. 点击会话头部右上角的**「文件检索」胶囊按钮**(功能名称 + 文件夹图标,与 Session log 按钮同排)打开弹窗
 2. 展开目录浏览文件
 3. 点击文件,或把它拖进聊天输入框,然后发送
-4. 用弹窗顶部的「设置」Tab(或 DSH 设置 → 工作区文件)调整面板行为
+4. 用弹窗顶部的「设置」Tab(或 DSH 设置 → 工作区资源管理器)调整面板行为
 
 ## 目录结构
 
@@ -129,7 +135,8 @@ dsh-workspace-explorer/
 ├── LICENSE               # MIT
 ├── CHANGELOG.md          # 变更记录
 ├── package.json          # 清单:dsh.bundle.patch + dsh.client + engines.dsh
-├── package.json          # 仓库元信息(非 npm 包)
+├── icon.svg              # 插件管理器 / 详情页图标
+├── locale/               # 展示元数据:中/英标题、描述与详情文档
 ├── demo/
 │   ├── index.html        # 交互式模拟预览(GitHub Pages)
 │   └── preview.gif       # 演示动图(README)
@@ -152,14 +159,14 @@ dsh-workspace-explorer/
 | 目录读取 | Host `fs.resolve` / `fs.listDir` |
 | Host→Client 通信 | `harness.handle('ws-tree.list' / 'ws-tree.peek')` ↔ `host.call(...)` |
 | 弹窗 | `shell.overlay` 槽位(`useWorkspaces` / `useSessions`),位置在会话头部与输入框之间实时测量 |
-| 开关按钮 | `conversation.session.header.utilities` 槽位(「工作区文件」胶囊:名称 + 图标) |
+| 开关按钮 | `conversation.session.header.utilities` 槽位(「文件检索」胶囊:名称 + 图标) |
 | 写入输入框 | `conversation.input.dock` → `inputActions.setDraft` |
 | 拖拽插入 | HTML5 DnD;输入框内走原生光标插入,其他位置追加 |
 | 主题适配 | `--dsw-alias-*` CSS 变量(浅/深色自动) |
 
 ## 版本
 
-当前版本 **v0.13.0**;Host 半区已按 0.14 的**零自建路由**形态改造(未发版):面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域(保存到当前 Profile,可在 DSH 设置页「工作区文件」直接编辑)。
+当前版本 **v0.21.0**:Host 半区使用**零自建路由**形态——面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域。v0.21.0 补齐统一展示元数据(图标、中英 locale 元数据、单图详情页),新增「最近打开」分组、目录加载失败重试与更清晰的空态/搜索态。
 变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## Roadmap
@@ -181,7 +188,9 @@ dsh-workspace-explorer/
 
 **主线 M2 — 写路径(单独的产品决策)✅(v0.6.0)**
 
-- [x] **面板内文件编辑**:textarea 编辑态 + 保存/放弃/取消、外部修改检测 + 原子保存(0.14 起走 `workspaceExplorer.write` Remote);从这里起插件不再是只读工具,属于刻意的重新定位
+- [x] **可点击的预览图标**:文件名前的 👁 按钮打开预览面板
+- [x] **面板内文件编辑**:textarea 编辑态 + 保存/放弃/取消、外部修改检测;从这里起插件不再是只读工具,属于刻意的重新定位
+- [x] **Host 写入**(0.14:`workspaceExplorer.write` Remote 方法),带原子保存与基于大小/版本的变更检测
 - [x] **分屏预览面板**:340px 面板滑入,文件树保持可见
 
 **已完成 ✅ — v0.12.0(原生 tab + 平台菜单)**
@@ -189,18 +198,25 @@ dsh-workspace-explorer/
 - [x] **面板设置持久化** — Host 导出 `Config`(`.volatile()` schema)+ 客户端 `configForms` 绑定;五项设置写入 Profile(`cordis.patch.yml`),重启后保留
 - [x] **宿主侧内容搜索** — 0.14 起走 `workspaceExplorer.contentSearch` Remote(平台打包 ripgrep);面板过滤同时匹配文件内容(文件名命中 + `文件 :行号` 内容命中,命中片段高亮)
 - [x] **复制路径 / 在文件管理器中显示** — 由 DSH 共享的 `file` / `directory` 右键菜单(`ui-open-in-app`)提供,本插件在其上追加「插入引用 / 插入内容 / 跳到该行」
-- [x] **打开文件 → 侧栏预览** — 行右键菜单在右侧栏打开原生文件预览(`dsh-resource://file/session/<sessionId>/<path>` → `sidebarRight.openResource`)
+- [x] **打开文件 → 右侧栏预览** — 行右键菜单在右侧栏打开原生文件预览(`dsh-resource://file/session/<sessionId>/<path>` → `sidebarRight.openResource`)
 - [x] **崩溃隔离(插件自保护)** — 客户端 `apply` 整体 try/catch + 四个挂载点渲染错误边界;插件内部异常不再可能让 DSH web boot 失败
+
+**已完成 ✅ — v0.21.0(展示元数据 + 最近打开)**
+
+- [x] **统一展示元数据** — 包根 `icon.svg`、`locale/en.json` + `locale/zh.json`(`meta.title` / `meta.description` / `meta.detail`)、`docs/DETAIL.md` + `docs/DETAIL.zh.md` 与无文字配图 `docs/preview.svg`;导出与打包完整
+- [x] **「最近打开」分组** — 按会话持久化的树顶折叠分组(最新在前,最多 8 个),支持键盘导航与一键清空
+- [x] **加载失败可重试** — 本地化原因 + 行内重试
+- [x] **空态与搜索态打磨** — 空目录提示、按名搜索进度、清除搜索、Esc 清空与无障碍标签
 
 **搁置 Backlog**(出现真实需求再做)
 
-- 最近文件 / 收藏夹
-- 面板可拖动并记住位置;完整键盘导航
+- 收藏夹(固定文件);最近打开已在 v0.21.0 交付
+- 面板可拖动并记住位置
 - 虚拟滚动(超大目录);浅/深色主题回归检查;Playwright e2e
 
 **依赖上游的杂务**
 
-- 原生 DSH 包(`@Remote` 命名空间,需上游支持)— 见 [`docs/native-package.md`](./docs/native-package.md)
+- Remote 命名空间所需的严格生成式 Typert descriptor(上游生成器只支持 DSH monorepo 布局)——见 [`docs/native-package.md`](./docs/native-package.md)
 - 接入 dsh-genie 固化安装;CI(lint + e2e + 自动发布)
 
 ## License

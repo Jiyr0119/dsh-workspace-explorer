@@ -13,16 +13,19 @@ import styles from './panel.module.css'
 import { basename, extOf, fmtSize } from './format'
 import {
   EXPLORER_CONTRIBUTION, currentFileDragFace, explorerHostFace, normalizeRoot,
-  remoteChangesSummary, remoteContentSearch, remoteList, remoteReadBytes, remoteSearchNames, remoteWatch,
+  joinAbsolute, remoteChangesSummary, remoteContentSearch, remoteList, remoteReadBytes, remoteSearchNames, remoteWatch,
   remoteWholeText, setExplorerFace, setFileDragFace, setWorkspaceFilesFace, workspaceFilesFace,
 } from './platform'
 import { EditorHost, INSERT_MAX_BYTES, onFileSaved, openEditor } from './editor'
 import { loadPanelState, savePanelState } from './panel-state'
 import type { PanelStateSnapshot } from './panel-state'
+import { loadRecentFiles, recentEntries, recordRecentPath, saveRecentFiles } from './recent'
 import { attachMediaType, mentionFor } from './mention'
 import type { MentionContext } from './mention'
 import { changedRows, latestChangesAnnouncement } from './changes'
 import type { ChangedRow, SessionEventEntryLike } from './changes'
+import { registerSlot } from './slots'
+import type { EffectScopeLike, SlotsLike } from './slots'
 import type {
   ExplorerChangesPayload, ExplorerRemoteLike, FileDragFace, PreparedFileDrag, SearchHit,
   WorkspaceFilesFace,
@@ -43,6 +46,20 @@ const MAX_RESTORE_DIRS = 50
 const TAB_ID = '@jiyr0119/dsh-workspace-explorer'
 /** tab 类型:页面类型(不认领资源地址),由 `ctx.sidebarRight.openTab(kind)` 打开。 */
 const TAB_KIND = 'workspace-explorer'
+/**
+ * 所有 slot 注册点的显式优先级(0.21.1,崩溃安全修复)。
+ *
+ * 取值依据(DSH 0.3.0-rc.3 的 SlotCore):
+ * - 本插件注册的 cell 全部是本插件命名空间内的唯一值(tab key = 包名、list id =
+ *   `workspace-explorer*`、contextMenu key = `wsx.*`),与平台的占用清单
+ *   (`dsh-cordis-client-runner` 的 slot-catalog)都不相交,因此用平台的默认
+ *   追加位 0 即可;
+ * - 负数(动态包从 -1 起分配)是「遮蔽平台已有 cell、最低者渲染」的语义,
+ *   本插件没有要替换的平台 cell,乱用会在未来别人也替换同一 cell 时互撞;
+ * - 显式写死 0 是为了不依赖平台缺省值,并让「同 cell 同 priority」的冲突在
+ *   日志里带确定的 priority 数字。
+ */
+const SLOT_PRIORITY = 0
 /** `/files` 客户端命令:斜杠名(平台菜单里的命令名)与插件命名空间内的命令 id。 */
 const FILES_COMMAND_NAME = 'files'
 /** 命令 id 沿用插件命名(与快捷键 `workspace.explorer.open` 不同,不冲突)。 */
@@ -339,8 +356,10 @@ const subscribeCfg = (fn: (c: WsCfg) => void): (() => void) => { cfgListeners.ad
 
 function FolderSvg({ open }: { open: boolean }) {
   // 一个 C() 只取一个类名:C(k) 是 `styles[k] ?? k`,传「a b」这种多类名串会整串落空、样式静默失效。
+  // fill 用 currentColor 交给主题 token(.dshwe-folder-svg):硬编码 #dcb67a 在浅色
+  // 主题只有 1.91:1,且无法随主题切换(design-system 主改 2)。
   return <svg viewBox="0 0 16 16" width={16} height={16} className={`${C('dshwe-ico')} ${C('dshwe-folder-svg')}`} aria-hidden="true">
-    <path d={FOLDER_D} fill={open ? '#e8c47c' : '#dcb67a'} />
+    <path d={FOLDER_D} fill="currentColor" opacity={open ? 1 : 0.82} />
   </svg>
 }
 function FileSvg({ color, glyph }: { color: string; glyph: string }) {
@@ -817,13 +836,42 @@ export function Panel(props: {
   const [filter, setFilter] = useState(persisted?.filter ?? '')
   /** 最近一次在平台预览里打开的文件(绝对路径):只用于行高亮,不提供任何渲染。 */
   const [openedPath, setOpenedPath] = useState<string | null>(null)
+  /**
+   * 多选集合:以**绝对路径**为身份(D1)。相对路径(resl)在最近分组/搜索命中
+   * 里有不同的行序与来源,用它做键会让「最近行选中 → 插入所选」解析不到。
+   */
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  /** 被选中条目的完整信息:即使行已折叠/移出视野,批量插入仍能拿到 path/rel/type。 */
+  const selectedEntries = useRef<Map<string, WsEntry>>(new Map())
   const [selAnchor, setSelAnchor] = useState<string | null>(null)
   const [tab, setTab] = useState<'files' | 'settings'>(persisted?.tab ?? 'files')
+  // 「最近打开」:按 Session 持久化的绝对路径(MRU,≤8),只展示落在当前根内的文件。
+  // 与面板快照分开存(见 recent.ts):根目录/展开项/搜索词被覆盖时不应清空这份历史。
+  const [recent, setRecent] = useState<string[]>(() => loadRecentFiles(sessionId))
+  const [recentOpen, setRecentOpen] = useState(true)
+  useEffect(() => { saveRecentFiles(sessionId, recent) }, [recent, sessionId])
+  /** 搜索失败状态:按名/内容两路分别记录,不能再被当成「没有匹配」(UX Top 3)。 */
+  const [nameSearchFailed, setNameSearchFailed] = useState(false)
+  const [contentSearchFailed, setContentSearchFailed] = useState(false)
+  /** 搜索重试计数:变化时两路搜索重新发起。 */
+  const [searchAttempt, setSearchAttempt] = useState(0)
+  /** 清空搜索后把焦点还给列表(Esc 的作用域修复)。 */
+  const restoreListFocus = useRef(false)
+  /** 记录一次文件打开/插入;目录与非法路径不记录,重复路径提到最前。 */
+  const rememberRecent = useCallback((entry: WsEntry): void => {
+    if (entry.type !== 'file') return
+    setRecent((paths) => {
+      const next = recordRecentPath(paths, entry.path)
+      // 内容没变时复用原引用,避免每次点击都触发一次多余的 localStorage 写入
+      return next.length === paths.length && next.every((path, index) => path === paths[index]) ? paths : next
+    })
+  }, [])
   // 树的无障碍焦点(roving tabindex,键为"已渲染行"的唯一 nav key)与大列表渲染上限
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
   const [renderCap, setRenderCap] = useState(MAX_RENDER_ROWS)
   const treeRef = useRef<HTMLDivElement | null>(null)
+  /** 搜索框引用:清除搜索后把焦点归还给输入框(UX 建议),Esc 从列表清空时保持列表焦点。 */
+  const filterRef = useRef<HTMLInputElement | null>(null)
   const [c, setC] = useState(getCfg())
   useEffect(() => subscribeCfg(setC), [])
 
@@ -855,6 +903,7 @@ export function Panel(props: {
       return
     }
     setOpenedPath(entry.path)
+    rememberRecent(entry)
   }
 
   // DSH 0.2.0 的 WorkspaceSnapshot 已无 recentWorkspaceId(0.1.5 在 workspaces 服务上),
@@ -878,22 +927,30 @@ export function Panel(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root, cwd, wsState.items])
 
+  /**
+   * 目录加载请求序号(D5):重试/刷新/噪声开关并发时,只接受最后一次请求的
+   * 响应,较慢的旧失败响应不能再覆盖较新的成功结果。
+   */
+  const loadSeq = useRef<Map<string, number>>(new Map())
   const loadDir = useCallback(async (r: string, rel: string, signal?: AbortSignal) => {
+    const seq = (loadSeq.current.get(rel) ?? 0) + 1
+    loadSeq.current.set(rel, seq)
     setDirs((d) => ({ ...d, [rel]: { loading: true, error: null, entries: d[rel]?.entries ?? [], truncated: false } }))
     // 平台工作区文件面(会话工作区 + 平台权限模型)是唯一通道;不可用/被拒绝时如实展示错误。
     const scope = platformScope(r, sessionId, effectiveCwd)
     if (scope === null) {
-      setDirs((d) => ({ ...d, [rel]: { loading: false, error: 'no-remote', entries: [], truncated: false } }))
+      setDirs((d) => ({ ...d, [rel]: { loading: false, error: loadErrorText('no-remote'), entries: [], truncated: false } }))
       return
     }
     const remote = await remoteList(scope.sessionId, r, rel, signal, c.hideNoise ? NOISE : [])
-    // 监听/重载被取消(目录被收起或根目录已切换)时不落状态,避免写入过期错误
-    if (signal?.aborted === true) return
+    // 监听/重载被取消(目录被收起或根目录已切换)或已有更新的请求时,不落状态,
+    // 避免写入过期错误(重试/刷新竞态,D5)。
+    if (signal?.aborted === true || loadSeq.current.get(rel) !== seq) return
     if (remote.ok) {
       setDirs((d) => ({ ...d, [rel]: { loading: false, error: null, entries: remote.entries, truncated: remote.truncated } }))
       return
     }
-    setDirs((d) => ({ ...d, [rel]: { loading: false, error: remote.error, entries: [], truncated: false } }))
+    setDirs((d) => ({ ...d, [rel]: { loading: false, error: loadErrorText(remote.error, remote.code), entries: [], truncated: false } }))
   }, [sessionId, effectiveCwd, c.hideNoise])
 
   // 首次渲染且快照指向同一个根目录时保留已展开项,只把它们的目录读回来
@@ -906,10 +963,12 @@ export function Panel(props: {
       && normalizeRoot(persisted.root) === normalizeRoot(root)
     restoredRef.current = true
     setDirs({})
+    // 根目录切换:清空请求序号,上一轮的慢响应一律作废(D5)。
+    loadSeq.current.clear()
     setFocusedKey(null)
     setRenderCap(MAX_RENDER_ROWS)
     if (!restoring) setExpanded({})
-    setOpenedPath(null); setSelected(new Set()); setSelAnchor(null)
+    setOpenedPath(null); selectedEntries.current.clear(); setSelected(new Set()); setSelAnchor(null)
     void loadDir(root, '')
     if (restoring) {
       // 恢复时最多补读前 50 个展开目录:持久化允许到 400 项,一次性打 400 个请求不合适
@@ -1024,6 +1083,10 @@ export function Panel(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changes?.seq, sessionId])
   const changeRows = changedRows(changes?.summary ?? null, root)
+  /** 「最近打开」的展示行:只保留当前根内的绝对路径,切换工作区后不串根。 */
+  const recentItems: WsEntry[] = recentEntries(root, recent).map((entry) => ({
+    name: entry.name, type: 'file' as const, path: entry.path, rel: entry.rel, size: null,
+  }))
 
   // ---------- C1 实时刷新:平台目录变化流 ----------
   // 展开中的目录(含根)各订阅一个 `workspaceFiles.changes` 流,失效时防抖重载该层。
@@ -1050,7 +1113,7 @@ export function Panel(props: {
     const wanted = ['', ...Object.keys(expanded)
       .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
       .slice(0, MAX_DIR_WATCHES)]
-      .map((rel) => (rel === '' ? base : `${base}/${rel}`))
+      .map((rel) => joinAbsolute(base, rel))
     // 移除不再需要的(含会话切换:sessionId 不匹配也算过期)
     for (const [abs, watcher] of [...watchers]) {
       if (!wanted.includes(abs) || watcher.sessionId !== scope.sessionId) stop(abs)
@@ -1088,7 +1151,11 @@ export function Panel(props: {
   const mentionContext = (): MentionContext => ({ root, cwd: effectiveCwd, refStyle: c.refStyle })
   /** 生成规范 `@引用` 文本(目录带 / 后缀;含空白路径自动加引号)。 */
   const refAt = (entry: WsEntry): string => mentionFor(mentionContext(), { path: entry.path, rel: entry.rel, kind: entry.type })
-  const insertMarker = (entry: WsEntry): void => { getBridge()?.insert(refAt(entry)) }
+  // 最近打开:所有「我在面板里用过这个文件」的入口共用一份记录(点击预览 / 行尾插入)。
+  const insertMarker = (entry: WsEntry): void => {
+    getBridge()?.insert(refAt(entry))
+    rememberRecent(entry)
+  }
 
   // ---------- 0.15 项 3:图片/PDF 拖拽 → 真附件;其余仍拖 @引用 ----------
   // `fileDrag.actions.prepare()` 是异步的,而 `dragstart` 里必须同步写入
@@ -1189,16 +1256,19 @@ export function Panel(props: {
     if (q === '' || !root) {
       setSearchFiles([])
       setSearchLoading(false)
+      setNameSearchFailed(false)
       return
     }
     const scope = platformScope(root, sessionId, effectiveCwd)
     if (scope === null) {
       setSearchFiles([])
       setSearchLoading(false)
+      setNameSearchFailed(false)
       return
     }
     const ctl = new AbortController()
     setSearchLoading(true)
+    setNameSearchFailed(false)
     const timer = setTimeout(() => {
       void remoteSearchNames(scope.sessionId, q, {
         // 与目录树 + 宿主内容搜索保持一致:噪声目录永远不搜(即使树里设置成显示),
@@ -1209,19 +1279,24 @@ export function Panel(props: {
       }, ctl.signal).then((res) => {
         if (ctl.signal.aborted) return
         const base = normalizeRoot(root)
-        setSearchFiles(res.ok
-          ? res.matches.map((m) => ({
+        if (res.ok) {
+          setSearchFiles(res.matches.map((m) => ({
             rel: m.path,
             name: basename(m.path),
             type: m.type,
-            path: `${base}/${m.path}`,
-          }))
-          : [])
+            path: joinAbsolute(base, m.path),
+          })))
+          setNameSearchFailed(false)
+        } else {
+          // 搜索失败 ≠ 没有匹配:保留失败状态,由界面给出本地化原因与重试。
+          setSearchFiles([])
+          setNameSearchFailed(true)
+        }
         setSearchLoading(false)
       })
     }, 200)
     return () => { clearTimeout(timer); ctl.abort() }
-  }, [q, root, c.hideNoise, sessionId, effectiveCwd])
+  }, [q, root, c.hideNoise, sessionId, effectiveCwd, searchAttempt])
 
   // 内容搜索(Remote `workspaceExplorer.contentSearch`):防抖 300ms,序号丢弃过期响应
   const [contentHits, setContentHits] = useState<SearchHit[]>([])
@@ -1234,15 +1309,18 @@ export function Panel(props: {
       setContentHits([])
       setContentLoading(false)
       setContentTruncated(false)
+      setContentSearchFailed(false)
       return
     }
     if (explorerHostFace() === null) {
       setContentHits([])
       setContentLoading(false)
       setContentTruncated(false)
+      setContentSearchFailed(false)
       return
     }
     setContentLoading(true)
+    setContentSearchFailed(false)
     const ctl = new AbortController()
     const timer = setTimeout(() => {
       void remoteContentSearch({
@@ -1256,15 +1334,21 @@ export function Panel(props: {
         if (res.ok) {
           setContentHits(res.hits)
           setContentTruncated(res.truncated)
+          setContentSearchFailed(false)
         } else {
           setContentHits([])
           setContentTruncated(false)
+          setContentSearchFailed(true)
+          // 安全拒绝要有明确的本地化提示,不能只是「没有匹配」(M5 + UX Top 3)。
+          if (res.code === 'workspace-explorer/root-not-allowed' || res.code === 'workspace-explorer/path-escapes-root') {
+            showFlash(tr('load.fail.notAllowed'))
+          }
         }
         setContentLoading(false)
       })
     }, 300)
     return () => { clearTimeout(timer); ctl.abort() }
-  }, [q, root, sessionId])
+  }, [q, root, sessionId, searchAttempt])
 
   const collectMatches = (rel: string, out: WsEntry[]): void => {
     const data = dirs[rel]
@@ -1309,54 +1393,6 @@ export function Panel(props: {
     walk('')
     return out
   }
-  // 行点击:Shift 扩展选择区间,⌘/Ctrl 切换选择;普通点击保持原行为(目录展开 / 文件插入引用)
-  const onRowClick = (ev: React.MouseEvent, entry: WsEntry): void => {
-    // 普通点击(未开始拖拽)时回收 pointerdown 预读的附件准备:否则一张图片
-    // 被点一次就会留下一个 blob URL,直到下一次 pointerdown/卸载。
-    if (attachDrag.current !== null && !attachDrag.current.started) releaseAttachDrag()
-    const isDir = entry.type === 'directory'
-    if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
-      ev.preventDefault()
-      if (ev.shiftKey && selAnchor !== null) {
-        const list = flatVisible()
-        const a = list.findIndex((e) => e.rel === selAnchor)
-        const b = list.findIndex((e) => e.rel === entry.rel)
-        if (a >= 0 && b >= 0) {
-          const [lo, hi] = a < b ? [a, b] : [b, a]
-          const range = list.slice(lo, hi + 1).map((e) => e.rel)
-          setSelected((prev) => new Set([...prev, ...range]))
-        }
-      } else {
-        setSelected((prev) => {
-          const n = new Set(prev)
-          if (n.has(entry.rel)) n.delete(entry.rel); else n.add(entry.rel)
-          return n
-        })
-      }
-      setSelAnchor(entry.rel)
-    } else if (isDir) {
-      toggle(entry.rel)
-    } else {
-      // 点击(非拖拽激活)= 平台文档预览;插入引用仍走拖拽 / 行尾按钮 / 右键菜单
-      openInSidebarAt(entry)
-    }
-  }
-  // 批量插入所选:文件 → 引用;目录 → 目录树文本
-  const insertSelected = async (): Promise<void> => {
-    const b = getBridge()
-    if (!b) return
-    const rels = new Set(selected)
-    const list = flatVisible().filter((e) => rels.has(e.rel))
-    // 统一:文件和目录都插入 @引用(与面板点击、@菜单一致)
-    const parts: string[] = []
-    for (const e of list) {
-      parts.push(refAt(e))
-    }
-    if (parts.length > 0) b.insert(parts.join('\n'))
-    setSelected(new Set())
-    setSelAnchor(null)
-  }
-
   /**
    * 平台右键菜单绑定:把行绑到内置 `file` / `directory` 目标,平台负责定位、
    * 焦点、键盘(Shift+F10 / 上下文菜单键)与动作执行;这里只保留行自身的键盘行为。
@@ -1377,38 +1413,157 @@ export function Panel(props: {
    * 键盘可导航的行集合,**必须与本次真正渲染出来的行一致**(渲染有 800 行预算):
    * 若用未截断的可见行做导航,End/↓ 会把焦点指向从未渲染的行,焦点停住且树失去 tab 停靠点。
    */
-  interface NavRow { key: string; rel: string; type: 'directory' | 'file' | 'group'; line?: number; depth: number }
+  interface NavRow {
+    key: string
+    rel: string
+    type: 'directory' | 'file' | 'group'
+    /** `type === 'group'` 时标识是哪个顶部分组(决定展开/收起状态与快捷键行为)。 */
+    group?: 'changes' | 'recent'
+    /** 该行对应条目的绝对路径(分组行没有);选中态与批量插入以它为身份(D1)。 */
+    path?: string
+    line?: number
+    depth: number
+  }
   const searchMode = q !== ''
+  /** 内容命中行的条目形状(选中/批量插入与渲染共用同一份绝对路径)。 */
+  const entryOfContentHit = (hit: SearchHit): WsEntry => ({
+    name: hit.name, type: 'file', rel: hit.rel, path: joinAbsolute(root ?? '', hit.rel), size: null,
+  })
+  /** 本次渲染涉及的全部条目(树/搜索/最近/改动/内容命中),按绝对路径索引。 */
+  const entriesByPath = new Map<string, WsEntry>()
+  const registerEntry = (entry: WsEntry): void => {
+    if (!entriesByPath.has(entry.path)) entriesByPath.set(entry.path, entry)
+  }
+  for (const entry of visibleRows) registerEntry(entry)
+  for (const entry of recentItems) registerEntry(entry)
+  for (const row of changeRows) registerEntry({ name: row.name, type: 'file', path: row.path, rel: row.rel, size: null })
+  for (const hit of contentHits) registerEntry(entryOfContentHit(hit))
   /** 「本轮改动」分组头 + 展开后的改动行(渲染顺序与 navRows 必须一致)。 */
   const changeGroupKey = 'group:changes'
   const changeGroupRows: NavRow[] = (!searchMode && changeRows.length > 0)
     ? [
-      { key: changeGroupKey, rel: '', type: 'group', depth: 0 },
+      { key: changeGroupKey, rel: '', type: 'group', group: 'changes', depth: 0 },
       ...(changesOpen
-        ? changeRows.map((row) => ({ key: row.key, rel: row.rel, type: 'file' as const, depth: 1 }))
+        ? changeRows.map((row) => ({ key: row.key, rel: row.rel, type: 'file' as const, path: row.path, depth: 1 }))
+        : []),
+    ]
+    : []
+  /** 「最近打开」分组头 + 展开后的文件行(同上;无记录时整组隐藏)。 */
+  const recentGroupKey = 'group:recent'
+  const recentGroupRows: NavRow[] = (!searchMode && recentItems.length > 0)
+    ? [
+      { key: recentGroupKey, rel: '', type: 'group', group: 'recent', depth: 0 },
+      ...(recentOpen
+        ? recentItems.map((entry) => ({ key: `recent:${entry.rel}`, rel: entry.rel, type: 'file' as const, path: entry.path, depth: 1 }))
         : []),
     ]
     : []
   const navRows: NavRow[] = (() => {
     if (!searchMode) {
       const treeRows = visibleRows.slice(0, renderCap).map((entry) => ({
-        key: entry.rel, rel: entry.rel, type: entry.type,
+        key: entry.rel, rel: entry.rel, type: entry.type, path: entry.path,
         depth: Math.max(0, entry.rel.split('/').length - 1),
       }))
-      return [...changeGroupRows, ...treeRows]
+      return [...changeGroupRows, ...recentGroupRows, ...treeRows]
     }
     const rows: NavRow[] = []
     for (const entry of visibleRows.slice(0, renderCap)) {
-      rows.push({ key: entry.rel, rel: entry.rel, type: entry.type, depth: 0 })
+      rows.push({ key: entry.rel, rel: entry.rel, type: entry.type, path: entry.path, depth: 0 })
     }
     for (const hit of contentHits.slice(0, renderCap)) {
-      rows.push({ key: `${hit.rel}:${hit.line}`, rel: hit.rel, type: 'file', line: hit.line, depth: 0 })
+      rows.push({ key: `${hit.rel}:${hit.line}`, rel: hit.rel, type: 'file', path: joinAbsolute(root ?? '', hit.rel), line: hit.line, depth: 0 })
     }
     return rows
   })()
   const focusKey = navRows.some((row) => row.key === focusedKey) ? focusedKey : (navRows[0]?.key ?? null)
 
+  /**
+   * 选中集合的唯一写入口:以绝对路径为身份,Shift 区间按渲染顺序(树 ∪ 最近
+   * ∪ 本轮改动 ∪ 搜索命中)计算;鼠标修饰键与键盘修饰键共用同一套语义(D1/B1)。
+   */
+  const applySelection = (entry: WsEntry, range: boolean): void => {
+    const target = entry.path
+    if (range && selAnchor !== null) {
+      const paths = navRows
+        .map((row) => row.path)
+        .filter((path): path is string => path !== undefined)
+      const a = paths.indexOf(selAnchor)
+      const b = paths.indexOf(target)
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a]
+        const next = new Set(selected)
+        for (const path of paths.slice(lo, hi + 1)) {
+          next.add(path)
+          const picked = entriesByPath.get(path)
+          if (picked !== undefined) selectedEntries.current.set(path, picked)
+        }
+        selectedEntries.current.set(target, entry)
+        setSelected(next)
+        setSelAnchor(target)
+        return
+      }
+    }
+    const next = new Set(selected)
+    if (next.has(target)) {
+      next.delete(target)
+      selectedEntries.current.delete(target)
+    } else {
+      next.add(target)
+      selectedEntries.current.set(target, entry)
+    }
+    setSelected(next)
+    setSelAnchor(target)
+  }
+
+  // 行点击:Shift 扩展选择区间,⌘/Ctrl 切换选择;普通点击保持原行为(目录展开 / 文件预览)
+  const onRowClick = (ev: React.MouseEvent, entry: WsEntry): void => {
+    // 普通点击(未开始拖拽)时回收 pointerdown 预读的附件准备:否则一张图片
+    // 被点一次就会留下一个 blob URL,直到下一次 pointerdown/卸载。
+    if (attachDrag.current !== null && !attachDrag.current.started) releaseAttachDrag()
+    const isDir = entry.type === 'directory'
+    if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
+      ev.preventDefault()
+      applySelection(entry, ev.shiftKey)
+    } else if (isDir) {
+      toggle(entry.rel)
+    } else {
+      // 点击(非拖拽激活)= 平台文档预览;插入引用仍走拖拽 / 行尾按钮 / 右键菜单
+      openInSidebarAt(entry)
+    }
+  }
+
+  // 批量插入所选:以选中路径集合解析条目(树内可见行 ∪ 最近行 ∪ 本轮改动 ∪ 搜索命中),
+  // 不再只查 flatVisible()——否则最近行选中后点击「插入所选」会静默失效(D1)。
+  const insertSelected = async (): Promise<void> => {
+    const b = getBridge()
+    if (!b) return
+    const ordered: WsEntry[] = []
+    const seen = new Set<string>()
+    const add = (entry: WsEntry | undefined): void => {
+      if (entry === undefined || !selected.has(entry.path) || seen.has(entry.path)) return
+      seen.add(entry.path)
+      ordered.push(entry)
+    }
+    for (const row of navRows) if (row.path !== undefined) add(entriesByPath.get(row.path))
+    for (const path of selected) add(selectedEntries.current.get(path) ?? entriesByPath.get(path))
+    if (ordered.length > 0) {
+      // 统一:文件和目录都插入 @引用(与面板点击、@菜单一致)
+      b.insert(ordered.map(refAt).join('\n'))
+      for (const entry of ordered) rememberRecent(entry)
+    }
+    selectedEntries.current.clear()
+    setSelected(new Set())
+    setSelAnchor(null)
+  }
+
   const rowKeyDown = (entry: WsEntry): ((ev: React.KeyboardEvent) => void) => (ev) => {
+    // 键盘多选(B1):Shift+Space 扩展区间,Ctrl/Meta+Space 切换;复用鼠标同一条路径。
+    if (ev.key === ' ' && (ev.shiftKey || ev.metaKey || ev.ctrlKey)) {
+      ev.preventDefault()
+      ev.stopPropagation()
+      applySelection(entry, ev.shiftKey)
+      return
+    }
     if (ev.key === 'Enter' || ev.key === ' ') {
       ev.preventDefault()
       // 非拖拽激活 = 平台文档预览(0.17):不再有自绘预览/分页
@@ -1436,6 +1591,9 @@ export function Panel(props: {
 
   /** 把键盘焦点交给某一行(roving tabindex 的焦点移动必须显式 focus)。 */
   const focusRow = (key: string | null): void => {
+    // D2:行不存在(例如最近行的父目录没有渲染在树里)时直接 no-op,
+    // 不能把 focusedKey 指到一个永远不存在的 key,否则下一次方向键会错位。
+    if (key !== null && !navRows.some((row) => row.key === key)) return
     setFocusedKey(key)
     if (key === null) return
     const move = (): void => {
@@ -1450,9 +1608,48 @@ export function Panel(props: {
     else move()
   }
 
+  /** 清除搜索并把焦点还给搜索框(无结果清除按钮/输入框内 Esc 用)。 */
+  const clearSearch = (): void => {
+    setFilter('')
+    filterRef.current?.focus()
+  }
+  /**
+   * 焦点在搜索结果行时按 Esc:先清空搜索、保持面板打开;清空后把焦点送回列表
+   * 第一行(结果行会随搜索态消失,不做归还就会掉到 BODY)。UX Top 2。
+   */
+  const clearSearchFromList = (): void => {
+    restoreListFocus.current = true
+    setFilter('')
+  }
+  useEffect(() => {
+    if (!restoreListFocus.current) return
+    restoreListFocus.current = false
+    const first = navRows[0]
+    if (first !== undefined) focusRow(first.key)
+    // 只在搜索词变化时消费一次标志;navRows 的变化由渲染同步。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter])
+
+  /** 顶部分组的展开状态读写(「本轮改动」与「最近打开」共用一套键盘语义)。 */
+  const groupOpen = (group: 'changes' | 'recent'): boolean => group === 'recent' ? recentOpen : changesOpen
+  const setGroupOpen = (group: 'changes' | 'recent', open: boolean): void => {
+    if (group === 'recent') setRecentOpen(open)
+    else setChangesOpen(open)
+  }
+
   /** 树级方向键导航(ARIA tree 模式):↑↓ 移动、→ 展开/进入、← 收起/回父级、Home/End。 */
   const onTreeKeyDown = (ev: React.KeyboardEvent): void => {
     if (ev.defaultPrevented) return
+    // Esc 的作用域(UX Top 2):有搜索词时先清搜索并拦住事件,不让它冒泡到
+    // document 关闭整个面板;没有搜索词时放行(由面板/平台决定是否关闭)。
+    if (ev.key === 'Escape') {
+      if (filter !== '') {
+        ev.preventDefault()
+        ev.stopPropagation()
+        clearSearchFromList()
+      }
+      return
+    }
     const rows = navRows
     if (rows.length === 0) return
     const index = Math.max(0, rows.findIndex((row) => row.key === focusKey))
@@ -1468,10 +1665,11 @@ export function Panel(props: {
       case 'End': moveTo(rows.length - 1); break
       case 'ArrowRight':
         if (searchMode) return
-        // 「本轮改动」分组:→ 展开,已展开则进入第一行
+        // 顶部分组(本轮改动 / 最近打开):→ 展开,已展开则进入第一行
         if (current?.type === 'group') {
           ev.preventDefault()
-          if (!changesOpen) setChangesOpen(true)
+          const group = current.group ?? 'changes'
+          if (!groupOpen(group)) setGroupOpen(group, true)
           else focusRow(rows[index + 1]?.key ?? current.key)
           break
         }
@@ -1483,9 +1681,10 @@ export function Panel(props: {
         break
       case 'ArrowLeft': {
         if (searchMode) return
-        // 「本轮改动」分组:← 收起
+        // 顶部分组:← 收起
         if (current?.type === 'group') {
-          if (changesOpen) { ev.preventDefault(); setChangesOpen(false) }
+          const group = current.group ?? 'changes'
+          if (groupOpen(group)) { ev.preventDefault(); setGroupOpen(group, false) }
           break
         }
         if (current?.type === 'directory' && expanded[current.rel]) {
@@ -1494,7 +1693,12 @@ export function Panel(props: {
           break
         }
         const parent = current === undefined ? '' : current.rel.split('/').slice(0, -1).join('/')
-        if (parent !== '') { ev.preventDefault(); focusRow(parent) }
+        // D2:父目录必须真的在当前 navRows 里才移动;最近行的父目录可能从未渲染,
+        // 此时保持焦点在原地(而不是留下一个指向不存在行的 focusedKey)。
+        if (parent !== '' && navRows.some((row) => row.key === parent)) {
+          ev.preventDefault()
+          focusRow(parent)
+        }
         break
       }
       default: break
@@ -1515,7 +1719,7 @@ export function Panel(props: {
   const rowFor = (entry: WsEntry, depth: number, isExp: boolean, extra?: { navKey?: string; change?: ChangedRow }): React.ReactNode => {
     const isDir = entry.type === 'directory'
     const navKey = extra?.navKey ?? entry.rel
-    const isSel = selected.has(entry.rel)
+    const isSel = selected.has(entry.path)
     // 只记录「最近一次交给平台预览的文件」用于行高亮;渲染完全由平台文档预览负责
     const isPreviewActive = openedPath === entry.path
     return (
@@ -1581,7 +1785,19 @@ export function Panel(props: {
     // 树容器里只应有 treeitem;这些提示是状态说明,标记为 none 以免被当成树节点
     if (data.truncated) rows.push(<div key={noteKey('trunc')} role="none" className={C('dshwe-note')}>{tr('truncated', { n: data.entries.length })}</div>)
     if (data.loading) rows.push(<div key={noteKey('load')} role="none" className={C('dshwe-note')}><span className={C('dshwe-spin')} />{tr('loading')}</div>)
-    if (data.error) rows.push(<div key={noteKey('err')} role="none" className={`${C('dshwe-note')} ${C('dshwe-note-err')}`}>{tr('load.fail')}{data.error}</div>)
+    // 已加载但一个条目都没有:明确说"为空",不要留一块没有任何提示的空白。
+    if (!data.loading && data.error === null && data.entries.length === 0) {
+      rows.push(<div key={noteKey('empty')} role="none" className={C('dshwe-note')}>{tr('empty.dir')}</div>)
+    }
+    // 加载失败:树内只放不可聚焦的原因文本(role=none);「重试」按钮移到树外
+    // 的状态动作区,避免 role="tree" 的直接子级出现可聚焦控件(D3/W5)。
+    if (data.error) {
+      rows.push(
+        <div key={noteKey('err')} role="none" className={`${C('dshwe-note')} ${C('dshwe-note-err')}`}>
+          <span>{data.error}</span>
+        </div>,
+      )
+    }
     return rows
   }
 
@@ -1598,7 +1814,7 @@ export function Panel(props: {
   const contentRowFor = (hit: SearchHit): React.ReactNode => {
     const entry: WsEntry = {
       name: hit.name, type: 'file', rel: hit.rel,
-      path: root ? root.replace(/\/+$/, '') + '/' + hit.rel : hit.rel,
+      path: joinAbsolute(root ?? '', hit.rel),
       size: null,
     }
     return (
@@ -1639,7 +1855,12 @@ export function Panel(props: {
     let added = 0
     let deleted = 0
     for (const row of changeRows) { added += row.added; deleted += row.deleted }
-    const toggleGroup = (): void => setChangesOpen((value) => !value)
+    const toggleGroup = (): void => {
+      const next = !changesOpen
+      setChangesOpen(next)
+      // 收起后组头仍是同一 DOM 节点;显式把焦点还给组头,避免落到 BODY(UX Top 1)。
+      if (!next) focusRow(changeGroupKey)
+    }
     const header = (
       <div key={changeGroupKey} role="treeitem" aria-level={1} aria-expanded={changesOpen}
         tabIndex={focusKey === changeGroupKey ? 0 : -1}
@@ -1658,27 +1879,101 @@ export function Panel(props: {
         <span className={C('dshwe-changes-deleted')}>{tr('changes.deleted', { n: deleted })}</span>
       </div>
     )
-    if (!changesOpen) return header
     const rows = changeRows.map((row) => rowFor(
       { name: row.name, type: 'file', path: row.path, rel: row.rel, size: null },
       1, false, { navKey: row.key, change: row },
     ))
-    return <>{header}<div key={`${changeGroupKey}:rows`} role="group" className={C('dshwe-changes-body')}>{rows}</div></>
+    // 始终返回 Fragment(组头 + 可选 group):收起时不会把整棵子树换掉,
+    // 组头 DOM 节点保持挂载,焦点不会丢(UX Top 1)。
+    return (
+      <>
+        {header}
+        {changesOpen ? <div key={`${changeGroupKey}:rows`} role="group" className={C('dshwe-changes-body')}>{rows}</div> : null}
+      </>
+    )
   }
+
+  /**
+   * 「最近打开」分组:本 Session 里点开预览/插入过引用的文件(MRU,≤8)。
+   * 行与普通文件行完全同构(预览、右键菜单、拖拽、插入引用),只是 key 用 `recent:` 前缀;
+   * 清空历史的动作放在树外的状态动作区(真按钮 + aria-label),组头 Delete 提供键盘等价路径。
+   */
+  const renderRecentGroup = (): React.ReactNode => {
+    if (recentItems.length === 0) return null
+    const toggleGroup = (): void => {
+      const next = !recentOpen
+      setRecentOpen(next)
+      // 收起后显式归还焦点到组头;组头节点本身不会被卸载(见下方 Fragment)。
+      if (!next) focusRow(recentGroupKey)
+    }
+    const clearRecent = (): void => setRecent([])
+    const header = (
+      <div key={recentGroupKey} role="treeitem" aria-level={1} aria-expanded={recentOpen}
+        aria-keyshortcuts="Delete"
+        tabIndex={focusKey === recentGroupKey ? 0 : -1}
+        data-nav-key={recentGroupKey}
+        onFocus={() => setFocusedKey(recentGroupKey)}
+        onClick={toggleGroup}
+        onKeyDown={(ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggleGroup() }
+          // 键盘清空历史(D3/W4):组头上的 Delete 与下方可见按钮等价。
+          else if (ev.key === 'Delete') { ev.preventDefault(); clearRecent() }
+        }}
+        className={C('dshwe-changes-head')}
+        title={`${tr('recent.title')} · ${tr('recent.clear')} (Delete)`}>
+        <span className={C('dshwe-chev-slot')} aria-hidden="true"><ChevronSvg open={recentOpen} /></span>
+        <span className={C('dshwe-name')}>{tr('recent.title')}</span>
+        <span className={C('dshwe-size')}>{tr('recent.count', { n: recentItems.length })}</span>
+      </div>
+    )
+    const rows = recentItems.map((entry) => rowFor(entry, 1, false, { navKey: `recent:${entry.rel}` }))
+    return (
+      <>
+        {header}
+        {recentOpen ? <div key={`${recentGroupKey}:rows`} role="group" className={C('dshwe-changes-body')}>{rows}</div> : null}
+      </>
+    )
+  }
+
+  // 搜索命中与失败态在 body 之外先算:失败不能被渲染成「没有匹配」(UX Top 3),
+  // 常驻 live region 也要用同一份状态(W3)。
+  const searchHits: WsEntry[] = []
+  if (q !== '') collectAllMatches(searchHits)
+  const searchFailed = nameSearchFailed || contentSearchFailed
+  const noSearchResults = q !== ''
+    && !searchFailed
+    && !contentLoading
+    && !searchLoading
+    && searchHits.length === 0
+    && contentHits.length === 0
+  const rootLoading = dirs['']?.loading === true
+  /** 常驻 aria-live 文本:搜索进度/结果计数/失败、目录加载都要能被读屏听到。 */
+  // 文本刻意与可见提示不同:同一句话既可见又 live 会被读两遍,也会让按文本
+  // 查询的单测出现重复节点。搜索失败走树外 role="alert"。
+  const liveMessage = searchFailed
+    ? ''
+    : searchLoading || contentLoading
+      ? tr('a11y.searching')
+      : rootLoading
+        ? tr('loading')
+        : q !== ''
+          ? noSearchResults
+            ? tr('a11y.noResults')
+            : `${tr('hit.name', { n: searchHits.length })} · ${tr('hit.content', { n: contentHits.length })}`
+          : ''
+  const treeBusy = searchLoading || contentLoading || rootLoading
+  const errorRels = Object.keys(dirs).filter((rel) => dirs[rel].error)
 
   let body: React.ReactNode
   if (q !== '') {
-    const hits: WsEntry[] = []
-    collectAllMatches(hits)
-    const none = !contentLoading && hits.length === 0 && contentHits.length === 0
     // 搜索结果同样受渲染预算约束,避免大仓库搜索一次铺几千个节点
-    const nameHits = hits.slice(0, renderCap)
+    const nameHits = searchHits.slice(0, renderCap)
     const contentSlice = contentHits.slice(0, renderCap)
-    const searchCapped = hits.length > nameHits.length || contentHits.length > contentSlice.length
     body = (
       <>
-        <div className={C('dshwe-note')}>{tr('hit.name', { n: hits.length })}</div>
+        <div className={C('dshwe-note')}>{tr('hit.name', { n: searchHits.length })}</div>
         {nameHits.map((h) => rowFor(h, 0, false))}
+        {searchLoading ? <div className={C('dshwe-note')}><span className={C('dshwe-spin')} />{tr('hit.name.load')}</div> : null}
         {contentLoading ? <div className={C('dshwe-note')}><span className={C('dshwe-spin')} />{tr('hit.content.load')}</div> : null}
         {!contentLoading && contentHits.length > 0 ? (
           <>
@@ -1689,7 +1984,11 @@ export function Panel(props: {
             {contentSlice.map((h) => contentRowFor(h))}
           </>
         ) : null}
-        {none ? <div className={C('dshwe-empty')}>{tr('hit.none', { q: filter })}</div> : null}
+        {noSearchResults ? (
+          <div className={C('dshwe-empty')}>
+            <div>{tr('hit.none', { q: filter })}</div>
+          </div>
+        ) : null}
       </>
     )
   } else if (root === null) {
@@ -1703,7 +2002,7 @@ export function Panel(props: {
       </div>
     )
   } else {
-    body = <>{renderChangeGroup()}{renderTree('', 0)}</>
+    body = <>{renderChangeGroup()}{renderRecentGroup()}{renderTree('', 0)}</>
   }
 
   const options: Array<{ value: string; label: string }> = []
@@ -1716,23 +2015,60 @@ export function Panel(props: {
   const filesBody = (
     <>
       <div className={C('dshwe-selrow')}>
-        <select className={C('dshwe-sel')} value={root ?? ''} onChange={(e) => setRoot(e.target.value)}>
+        <select className={C('dshwe-sel')} value={root ?? ''} aria-label={tr('root.label')}
+          onChange={(e) => setRoot(e.target.value)}>
           {uniqOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
         <button type="button" className={C('dshwe-addbtn')} onClick={() => void addWorkspace()} title={tr('add.ws')}>+</button>
       </div>
       <div className={C('dshwe-filterrow')}>
-        <input className={C('dshwe-filter')} type="text" value={filter} placeholder={tr('search.ph')} onChange={(e) => setFilter(e.target.value)} />
+        <input ref={filterRef} className={C('dshwe-filter')} type="text" value={filter} placeholder={tr('search.ph')}
+          aria-label={tr('search.ph')} onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            // 键盘用户的一次性退出:Esc 清空搜索(焦点留在输入框,树立即恢复)
+            if (e.key === 'Escape' && filter !== '') {
+              e.preventDefault()
+              e.stopPropagation()
+              clearSearch()
+            }
+          }} />
         {filter !== '' ? (
-          <button type="button" className={C('dshwe-filter-clear')} onClick={() => setFilter('')} title={tr('close')} aria-label={tr('close')}>
+          <button type="button" className={C('dshwe-filter-clear')} onClick={clearSearch} title={tr('close')} aria-label={tr('close')}>
             <svg viewBox="0 0 16 16" width={12} height={12} aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
           </button>
         ) : null}
       </div>
       <div className={C('dshwe-hintline')}><span>↩</span>{tr('hint')}</div>
       {flash !== '' ? <div className={C('dshwe-note')} role="status" aria-live="polite">{flash}</div> : null}
+      {/* 常驻 live region:搜索进度/计数/失败、目录加载都走这里播报(W3)。 */}
+      <div role="status" aria-live="polite" className={C('dshwe-sr')}>{liveMessage}</div>
       <div className={C('dshwe-tree')} role="tree" aria-label={tr('panel.title')} aria-multiselectable="true"
-        ref={treeRef} onKeyDown={onTreeKeyDown}>{body}</div>
+        aria-busy={treeBusy} ref={treeRef} onKeyDown={onTreeKeyDown}>{body}</div>
+      {/*
+        状态动作区(树容器之外):重试 / 清除搜索 / 清空最近都是可聚焦控件,
+        放进 role="tree" 会成为非 treeitem 的直接子级,破坏树语义(UX/D3/W5)。
+      */}
+      {searchFailed || noSearchResults || errorRels.length > 0 || (!searchMode && recentItems.length > 0) ? (
+        <div className={C('dshwe-tree-actions')}>
+          {searchFailed ? (
+            <>
+              <span role="alert" className={C('dshwe-note-err')}>{tr('search.fail')}</span>
+              <button type="button" className={C('dshwe-prevbtn')} onClick={() => setSearchAttempt((n) => n + 1)}>{tr('search.retry')}</button>
+            </>
+          ) : null}
+          {noSearchResults ? (
+            <button type="button" className={C('dshwe-prevbtn')} onClick={clearSearch}>{tr('filter.clear')}</button>
+          ) : null}
+          {errorRels.map((rel) => (
+            <button key={`retry:${rel}`} type="button" className={C('dshwe-prevbtn')} aria-label={tr('retry')}
+              onClick={() => { if (root !== null) void loadDir(root, rel) }}>{tr('retry')}</button>
+          ))}
+          {!searchMode && recentItems.length > 0 ? (
+            <button type="button" className={C('dshwe-prevbtn')} title={tr('recent.clear')} aria-label={tr('recent.clear')}
+              onClick={() => setRecent([])}>{tr('recent.clear')}</button>
+          ) : null}
+        </div>
+      ) : null}
       {/* 「显示更多」放在树容器之外:树里只能是 treeitem,按钮会成为一个多余的 tab 停靠点 */}
       {(() => {
         const overName = searchMode && visibleRows.length > renderCap
@@ -1744,7 +2080,7 @@ export function Panel(props: {
         <div className={C('dshwe-selbar')}>
           <span className={C('dshwe-selbar-count')}>{tr('sel.count', { n: selected.size })}</span>
           <button type="button" className={C('dshwe-prevbtn')} onClick={() => void insertSelected()}>{tr('sel.insert')}</button>
-          <button type="button" className={C('dshwe-prevbtn')} onClick={() => { setSelected(new Set()); setSelAnchor(null) }}>{tr('sel.clear')}</button>
+          <button type="button" className={C('dshwe-prevbtn')} onClick={() => { selectedEntries.current.clear(); setSelected(new Set()); setSelAnchor(null) }}>{tr('sel.clear')}</button>
         </div>
       ) : null}
     </>
@@ -1759,7 +2095,8 @@ export function Panel(props: {
       ref={(el) => {
         if (variant === 'tab') return
         // 浮层形态的宽度固定为设置值(平台预览在独立 tab 里打开,不再需要撑宽)
-        if (el?.parentElement) el.parentElement.style.width = 'var(--dshwe-base-w, 384px)'
+        // 但窄视口(390px / 125%)必须收敛到可用宽度,否则 fixed 定位会右出血。
+        if (el?.parentElement) el.parentElement.style.width = 'min(var(--dshwe-base-w, 384px), calc(100vw - 32px))'
       }}>
       <div className={C('dshwe-head')}>
         <span className={C('dshwe-head-ico')}>
@@ -1789,7 +2126,14 @@ export function Panel(props: {
       </div>
       {tab === 'files' ? (
         <div className={C('dshwe-body')}>
-          <div className={C('dshwe-tree-col')}>{filesBody}</div>
+          <div className={C('dshwe-tree-col')} onKeyDown={(ev) => {
+            // 树外的动作/选择条上按 Esc 也要先清搜索(与树内同一作用域)。
+            if (ev.key === 'Escape' && filter !== '') {
+              ev.preventDefault()
+              ev.stopPropagation()
+              clearSearchFromList()
+            }
+          }}>{filesBody}</div>
         </div>
       ) : <div className={C('dshwe-tabbody')}><SettingsView /></div>}
     </div>
@@ -2036,6 +2380,23 @@ let tr = (k: string, vars?: Record<string, string | number>): string => {
   return s
 }
 
+/**
+ * 目录加载失败的展示文案。
+ *
+ * 平台 Remote 的失败信息是英文 message(有时直接是错误码),直接拼接会让中文界面
+ * 出现半句英文。已知的"通道不可用"改成本地化说明;其余保留原始信息便于排查,
+ * 同时加一个统一的本地化前缀。
+ */
+function loadErrorText(raw: string, code = ''): string {
+  if (raw === 'no-remote' || raw === 'workspace-file/no-remote') return tr('load.fail.noRemote')
+  // 安全边界拒绝(真实路径越界)给出明确定位,而不是拼半句英文原文。
+  if (code === 'workspace-explorer/root-not-allowed' || code === 'workspace-explorer/path-escapes-root'
+    || raw === 'workspace-explorer/root-not-allowed' || raw === 'workspace-explorer/path-escapes-root' || raw === 'outside-workspace') {
+    return tr('load.fail.notAllowed')
+  }
+  return `${tr('load.fail')}${raw}`
+}
+
 /** 平台右键菜单目标(结构子集;`file` / `directory` 是 rc.5 内置目标类别)。 */
 type MenuTargetLike =
   | { kind: 'file'; value: { sessionId: string; path: string; line?: number } }
@@ -2073,20 +2434,6 @@ interface ContextMenusLike {
   open(target: MenuTargetLike, point: { x: number; y: number }): void
 }
 
-interface SlotsLike {
-  inject(name: string, fn: () => unknown): void
-  register(
-    options: {
-      name: string
-      id?: string
-      key?: string
-      order?: number
-      locale?: string
-      label?: string | (() => string)
-    },
-    component: (props: never) => React.ReactNode,
-  ): unknown
-}
 interface CtxLike {
   get(name: string): unknown
   effect(fn: () => () => void): void
@@ -2295,25 +2642,27 @@ function applyImpl(ctx: CtxLike): void {
           icon: FolderGlyph,
         }],
       })
-      // `slots.inject(name, cb)` 返回的正是该注入的 disposer(与官方 ui-sidebar-files 的
-      // `ctx.effect(() => ctx.slots.inject(...))` 同构),服务抖动重跑时必须先摘旧的 keyed 注册。
-      const disposeBody = slots.inject('sidebar.right.pane.tab', () => slots.register(
-        { name: 'sidebar.right.pane.tab', key: TAB_ID },
-        (props: never) => <SafeBoundary><TabBody {...(props as unknown as TabBodyProps)} /></SafeBoundary>,
-      )) as (() => void) | undefined
+      // keyed 槽:key 用包名(平台惯例)、显式 priority;注册由 registerSlot 用
+      // scope.effect 管住 disposer,服务抖动/重复 apply 时真正摘除/跳过。
+      const disposeBody = registerSlot(scope as unknown as EffectScopeLike, slots, {
+        name: 'sidebar.right.pane.tab',
+        key: TAB_ID,
+        priority: SLOT_PRIORITY,
+      }, (props: never) => <SafeBoundary><TabBody {...(props as unknown as TabBodyProps)} /></SafeBoundary>)
       // tab chip 的标题:图标 + 标题文本(不注册则只有纯文字)
-      const disposeTitle = slots.inject('sidebar.right.pane.tab.title', () => slots.register(
-        { name: 'sidebar.right.pane.tab.title', key: TAB_ID },
-        (props: never) => <SafeBoundary><TabTitle {...(props as unknown as { useTabInfo?: () => { tab: { title: string } } })} /></SafeBoundary>,
-      )) as (() => void) | undefined
+      const disposeTitle = registerSlot(scope as unknown as EffectScopeLike, slots, {
+        name: 'sidebar.right.pane.tab.title',
+        key: TAB_ID,
+        priority: SLOT_PRIORITY,
+      }, (props: never) => <SafeBoundary><TabTitle {...(props as unknown as { useTabInfo?: () => { tab: { title: string } } })} /></SafeBoundary>)
       setNativeTabEnabled(true)
       console.info('[dsh-workspace-explorer] native right-sidebar tab registered')
       return () => {
         setNativeTabEnabled(false)
         // 服务重新挂载后应重新尝试原生 tab,不要沿用上一次的降级
         overlayForced = false
-        try { disposeBody?.() } catch { /* 注入已被框架回收 */ }
-        try { disposeTitle?.() } catch { /* 注入已被框架回收 */ }
+        disposeBody()
+        disposeTitle()
         disposeType()
         if (sidebarRightSvc === svc) sidebarRightSvc = null
       }
@@ -2499,10 +2848,12 @@ function applyImpl(ctx: CtxLike): void {
         ['wsx.copy', () => <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M5.5 5.5h7v8h-7zM3.5 10.5v-8h7" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinejoin="round" /></svg>],
       ]
       for (const [key, Icon] of icons) {
-        disposers.push(slots.inject('contextMenu.icon', () => slots.register(
-          { name: 'contextMenu.icon', key },
-          Icon as (props: never) => React.ReactNode,
-        )) as unknown as () => void)
+        // keyed 图标槽:key 在 `wsx.*` 命名空间内唯一,显式 priority + disposer 入 cleanup。
+        disposers.push(registerSlot(scope as unknown as EffectScopeLike, slots, {
+          name: 'contextMenu.icon',
+          key,
+          priority: SLOT_PRIORITY,
+        }, Icon as (props: never) => React.ReactNode))
       }
       console.info('[dsh-workspace-explorer] context menu contributions registered')
       return () => {
@@ -2699,7 +3050,7 @@ function applyImpl(ctx: CtxLike): void {
             const rel = isDir ? desc.slice(0, -1) : desc
             const root = getEffectiveRoot()
             // 绝对路径按根目录现拼(平台搜索结果都带工作区相对路径)
-            const absPath = root !== null ? `${normalizeRoot(root)}/${rel}` : rel
+            const absPath = root !== null ? joinAbsolute(root, rel) : rel
             const text = mentionFor(
               { root, cwd: activeCwd, refStyle: cfg.refStyle },
               { path: absPath, rel, kind: isDir ? 'directory' : 'file' },
@@ -2717,49 +3068,63 @@ function applyImpl(ctx: CtxLike): void {
         })
   })
 
-  slots.inject('conversation.session.header.utilities', () => slots.register(
-    { name: 'conversation.session.header.utilities', id: 'workspace-explorer-drawer', order: 20, label: () => tr('drawer.tip') },
-    () => <SafeBoundary><HeaderAction /></SafeBoundary>,
-  ))
+  // ---------- apply 期直注册(0.21.1):逐个走 registerSlot ----------
+  // 这里不再依赖 apply 外壳 try/catch —— 那会在第一处 throw 时中止整段 apply,
+  // 让后面的编辑宿主/设置页/dock 静默消失。registerSlot 内部兜住单点失败并
+  // 用 ctx.effect 管 disposer;显式 priority 见 SLOT_PRIORITY 的注释。
+  registerSlot(ctx, slots, {
+    name: 'conversation.session.header.utilities',
+    id: 'workspace-explorer-drawer',
+    order: 20,
+    label: () => tr('drawer.tip'),
+    priority: SLOT_PRIORITY,
+  }, () => <SafeBoundary><HeaderAction /></SafeBoundary>)
   // 占位注册(空渲染):list 型 slot 是叠加语义,这一条不会「顶掉」别人的按钮,
   // 只是保证本插件的 footer 位置不出现任何东西(入口仅保留会话头部胶囊)。
-  slots.inject('sidebar.footer.action', () => slots.register(
-    { name: 'sidebar.footer.action', id: 'workspace-explorer' },
-    () => null,
-  ))
-  slots.inject('shell.overlay', () => slots.register(
-    { name: 'shell.overlay', id: 'workspace-explorer-panel' },
-    (props: never) => <SafeBoundary><DrawerRoot {...(props as unknown as {
-      useWorkspaces: (selector: (s: unknown) => unknown) => unknown
-      useSessions: (selector: (s: unknown) => unknown) => unknown
-      useContextMenu?: UseContextMenuLike
-    })} /></SafeBoundary>,
-  ))
+  registerSlot(ctx, slots, {
+    name: 'sidebar.footer.action',
+    id: 'workspace-explorer',
+    priority: SLOT_PRIORITY,
+  }, () => null)
+  registerSlot(ctx, slots, {
+    name: 'shell.overlay',
+    id: 'workspace-explorer-panel',
+    priority: SLOT_PRIORITY,
+  }, (props: never) => <SafeBoundary><DrawerRoot {...(props as unknown as {
+    useWorkspaces: (selector: (s: unknown) => unknown) => unknown
+    useSessions: (selector: (s: unknown) => unknown) => unknown
+    useContextMenu?: UseContextMenuLike
+  })} /></SafeBoundary>)
   // 0.17 项 B:编辑对话框的全局宿主(预览头部动作与行右键菜单共用同一个模态)
-  slots.inject('shell.overlay', () => slots.register(
-    { name: 'shell.overlay', id: 'workspace-explorer-editor' },
-    () => <SafeBoundary><EditorHost t={(key, vars) => tr(key, vars)} /></SafeBoundary>,
-  ))
+  registerSlot(ctx, slots, {
+    name: 'shell.overlay',
+    id: 'workspace-explorer-editor',
+    priority: SLOT_PRIORITY,
+  }, () => <SafeBoundary><EditorHost t={(key, vars) => tr(key, vars)} /></SafeBoundary>)
   // 0.17 项 C:平台文档预览头部的「插入内容 / 编辑」。
   // 该 list slot 是 session 作用域(平台 SlotMap:`contract.ts` 的
   // `kind: 'list', scope: 'session', owner: { absolutePath }`),session 作用域会
   // 额外注入标准 prop `sessionId`,owner 给出平台已解析的真实绝对路径
   // (`TextPreview.tsx` 的 `fileOwner = { absolutePath }`)。平台没有文档预览时
   // `slots.inject` 的回调不会运行,插件其余部分照常(行右键菜单仍有编辑/插入)。
-  try {
-    slots.inject('sidebar.right.tab.document.actions', () => slots.register(
-      { name: 'sidebar.right.tab.document.actions', id: 'workspace-explorer-document-actions', order: 40 },
-      (props: never) => <SafeBoundary><DocumentActions {...(props as unknown as DocumentActionsProps)} /></SafeBoundary>,
-    ))
-  } catch {
-    // 组合里没有文档预览 owner:头部动作自动缺失
-  }
-  slots.inject('conversation.input.dock', () => slots.register(
-    { name: 'conversation.input.dock', id: 'workspace-explorer-bridge' },
-    (props: never) => <SafeBoundary><DockBridge {...(props as { useInput?: (s: unknown) => unknown; inputActions?: { setDraft(d: string): void } })} /></SafeBoundary>,
-  ))
-  slots.inject('settings.section', () => slots.register(
-    { name: 'settings.section', id: 'workspace-explorer', order: 30, label: () => tr('settings.nav') },
-    () => <SafeBoundary><div className={C('dshwe-setpage')}><SettingsView /></div></SafeBoundary>,
-  ))
+  // 组合里没有文档预览 owner 时:inject 停在待声明态,不影响其它注册(不再需要
+  // 本地空 catch;声明晚于 apply 的失败由 registerSlot 在回调内兜住)。
+  registerSlot(ctx, slots, {
+    name: 'sidebar.right.tab.document.actions',
+    id: 'workspace-explorer-document-actions',
+    order: 40,
+    priority: SLOT_PRIORITY,
+  }, (props: never) => <SafeBoundary><DocumentActions {...(props as unknown as DocumentActionsProps)} /></SafeBoundary>)
+  registerSlot(ctx, slots, {
+    name: 'conversation.input.dock',
+    id: 'workspace-explorer-bridge',
+    priority: SLOT_PRIORITY,
+  }, (props: never) => <SafeBoundary><DockBridge {...(props as { useInput?: (s: unknown) => unknown; inputActions?: { setDraft(d: string): void } })} /></SafeBoundary>)
+  registerSlot(ctx, slots, {
+    name: 'settings.section',
+    id: 'workspace-explorer',
+    order: 30,
+    label: () => tr('settings.nav'),
+    priority: SLOT_PRIORITY,
+  }, () => <SafeBoundary><div className={C('dshwe-setpage')}><SettingsView /></div></SafeBoundary>)
 }

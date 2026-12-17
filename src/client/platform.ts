@@ -109,9 +109,29 @@ export function workspaceFilesFace(): WorkspaceFilesFace | null {
   return face
 }
 
-/** 规范化工作区根:去掉尾部分隔符,保留根自身。 */
+/**
+ * 规范化工作区根:去掉尾部分隔符,保留根自身。
+ * 文件系统根 `/` 必须保留,否则 `root === '/'` 会被折叠成空串,最近分组与
+ * 平台路径拼接整体失效(D6)。
+ */
 export function normalizeRoot(root: string): string {
-  return root.replace(/\/+$/, '')
+  const trimmed = root.replace(/\/+$/, '')
+  return trimmed === '' && root.startsWith('/') ? '/' : trimmed
+}
+
+/**
+ * 拼接「根 + 相对路径」:文件系统根 `/` 与空根都不会产生重复分隔符。
+ * @param root - 绝对根目录(调用方已做过 `normalizeRoot`,或传原始路径)。
+ * @param rel - 根内相对路径;空串表示根自身。
+ */
+export function joinAbsolute(root: string, rel: string): string {
+  const toSlash = (path: string): string => path.replace(/\\/g, '/')
+  const base = normalizeRoot(toSlash(root))
+  const next = toSlash(rel).replace(/^\/+/, '')
+  if (next === '') return base
+  if (base === '/') return `/${next}`
+  if (base === '') return next
+  return `${base}/${next}`
 }
 
 /** 拼接相对路径:`''` 根下的子项就是名字本身。 */
@@ -123,6 +143,8 @@ export function childRel(dirRel: string, name: string): string {
 export function isInsideRoot(root: string, absPath: string): boolean {
   const base = normalizeRoot(root)
   if (base === '') return false
+  // 文件系统根包含所有绝对路径(避免把 `//x` 当成唯一子路径)。
+  if (base === '/') return absPath.startsWith('/')
   switch (absPath) {
     case base:
       return true
@@ -166,7 +188,7 @@ export function toPlatformEntries(
     entries.push({
       name: entry.name,
       type: isDirectory ? 'directory' : 'file',
-      path: base === '' ? rel : `${base}/${rel}`,
+      path: joinAbsolute(base, rel),
       rel,
       size,
     })
@@ -213,7 +235,7 @@ export async function remoteList(
 ): Promise<{ ok: true; entries: PlatformEntry[]; truncated: boolean } | PlatformFailure> {
   const current = face
   if (current === null) return { ok: false, code: 'no-remote', error: 'no-remote' }
-  const target = rel === '' ? normalizeRoot(root) : `${normalizeRoot(root)}/${rel}`
+  const target = joinAbsolute(root, rel)
   try {
     const result = await current.list(sessionId, target, signal)
     if (!result.ok) return failureOf(result.error, 'list-failed')

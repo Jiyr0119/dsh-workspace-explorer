@@ -162,6 +162,22 @@ export declare function resolveRootPath(root: string): string | null;
 /** `resolved` 是否等于 `base` 或位于其下(两者都应已折叠)。 */
 export declare function isUnderBase(base: string, resolved: string): boolean;
 /**
+ * 路径对比用的规范形式:Unicode NFC 归一化(避免同一名字的 NFD/NFC 两种写法
+ * 在 macOS 上被当成两条不同路径),Windows 上再折叠大小写。
+ *
+ * @param path - 已由 `realpath` 解析过的真实路径。
+ * @param caseInsensitive - 是否忽略大小写;默认 Windows 忽略、其它平台区分。
+ */
+export declare function canonicalPathForCompare(path: string, caseInsensitive?: boolean): string;
+/**
+ * 真实路径包含性判定(对比前先做 NFC / 平台大小写归一化)。
+ *
+ * @param base - 允许根的真实路径。
+ * @param resolved - 目标(或请求根)的真实路径。
+ * @param caseInsensitive - 是否忽略大小写;默认按平台。
+ */
+export declare function isUnderRealPath(base: string, resolved: string, caseInsensitive?: boolean): boolean;
+/**
  * 请求的根目录是否落在允许列表之内。
  * @param roots - 允许的根目录;`null` 表示宿主无法给出可信根目录。
  * @returns 只有 `roots` 非空且 `root` 位于其中才为 true(默认拒绝)。
@@ -175,6 +191,46 @@ export declare function isRootAllowed(roots: readonly string[] | null, root: str
  * 目标尚不存在(新建文件)时用最近的已存在祖先判定。
  */
 export declare function staysInsideRoot(rootAbs: string, targetAbs: string): Promise<boolean>;
+/**
+ * 命中的允许根 + 双方真实路径。只有真实路径复核也通过时才会返回。
+ */
+export interface AllowedRealRoot {
+    /** 请求的根(词法规范化后)。 */
+    readonly requested: string;
+    /** 命中的允许根(词法规范化后)。 */
+    readonly allowedRoot: string;
+    /** 允许根的真实路径。 */
+    readonly realRoot: string;
+    /** 请求根的真实路径。 */
+    readonly realRequested: string;
+}
+/**
+ * 解析请求根命中的允许根,并用 **允许根的真实路径** 做二次包含性判定。
+ *
+ * 这是符号链接逃逸的修复点:旧实现只做词法白名单比较,然后在
+ * `staysInsideRoot(请求 root, 目标)` 里以「请求 root 的真实路径」为锚点,
+ * 于是 `registered/link -> /tmp/out` 这种请求根会因为 realRoot 与 realTarget
+ * 都变成 `/tmp/out` 而被判为「在根内」。这里改成:
+ * 1. 词法上仍要求请求根落在某个允许根之下;
+ * 2. 对 **允许根** 与 **请求根** 都取 realpath;
+ * 3. 请求根的真实路径必须仍落在允许根的真实路径之下(多重软链由 realpath 解析,
+ *    NFC / Windows 大小写归一化后比较)。
+ *
+ * @param roots - 允许根目录;`null`/空列表默认拒绝。
+ * @param root - 请求的根目录(绝对路径)。
+ * @returns 命中信息;词法或真实路径任一不满足时返回 `null`。
+ */
+export declare function resolveAllowedRealRoot(roots: readonly string[] | null, root: string): Promise<AllowedRealRoot | null>;
+/**
+ * 目标(真实路径)是否仍在 **允许根的真实路径** 之内。
+ *
+ * 与 {@link staysInsideRoot} 的区别是锚点来自白名单根的真实路径,而不是请求
+ * 根的真实路径——后者本身可能是指向工作区外的符号链接(M5)。
+ *
+ * @param realRoot - 允许根的 realpath 结果。
+ * @param targetAbs - 待写入/搜索的目标绝对路径(可以尚不存在)。
+ */
+export declare function staysInsideRealRoot(realRoot: string, targetAbs: string): Promise<boolean>;
 /** 拒绝符号链接目标(realpath 已解析,这里防「检查后被替换成链接」的竞态)。 */
 export declare function isSymlinkTarget(targetAbs: string): Promise<boolean>;
 /**

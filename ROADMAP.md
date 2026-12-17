@@ -1,7 +1,7 @@
 # Roadmap
 
-> 基线:**v0.12.0** · 目标平台:**DSH 0.2.2-rc.5**(当前 npm `latest`/`next`)
-> Baseline: **v0.12.0** · Target platform: **DSH 0.2.2-rc.5** (current npm `latest`/`next`)
+> 基线:**v0.21.0** · 目标平台:**DSH 0.3.0-rc.1**(当前运行版本)
+> Baseline: **v0.21.0** · Target platform: **DSH 0.3.0-rc.1** (the running release)
 
 本文件只写**已经核过平台能力**的条目:每条都注明了它依赖的 DSH 包/席位,以及可验证的验收条件。
 条目按「平台优先 → 与内置互补 → 去重复」排序,不为了加功能而加功能。
@@ -16,19 +16,19 @@ built-ins → remove duplication.
 
 | 维度 | 状态 |
 |---|---|
-| 兼容性 | `engines.dsh: ">=0.2.2-rc.1 <0.3.0-0"`,devDeps 与运行时同为 `0.2.2-rc.5` |
+| 兼容性 | `engines.dsh: ">=0.3.0-rc.1 <0.4.0-0"`,devDeps 与运行时同为 `0.3.0-rc.1`;客户端运行在 React 19.3 |
 | 面板形态 | 原生右侧栏 tab(`sidebarRightTabs` + keyed `sidebar.right.pane.tab`),浮层仅作旧组合兜底 |
 | 数据通道 | 读/按名搜索走 `ctx.remote.workspaceFiles`;写入/内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote(0.14 已落地,未发版);**零自建 HTTP 路由** |
 | 行交互 | 平台 `ctx.contextMenus`(`file` / `directory` 目标)+ keyed `contextMenu.icon` |
 | 实时性 | 展开目录与预览订阅 `workspaceFiles.changes`(≤24 条,增量维护,退避重连) |
-| 质量 | 241 个单元用例 / 12 个文件;`typecheck`/`build` 全绿;构建可复现;**尚无真机/端到端验证** |
+| 质量 | 340 个单元 / DOM 用例 / 26 个文件;`typecheck`/`build` 全绿;构建可复现;真机 smoke 记录见 CHANGELOG 0.20.0 |
 
-平台侧事实(本机 0.2.2-rc.5 核对):
+平台侧事实(本机 0.3.0-rc.1 核对):
 
 - `dsh-base` 默认挂载 `typert-registry` / `typert-loader` / `typert-gateway` → **第三方 Host 包可以做一等 Remote**。
 - 内置 `ui-sidebar-files` 已提供目录树 + 预览 + 按名搜索;本插件的差异点是**内容搜索、插入内容、编辑、`@` 引用格式、多选批量**。
 - 内置语言 id 已含 `ja/es/fr/de/ru/pt`;`ui-shortcuts`、`workspace/changes`、`ui-deliverables`、`sidebar.files.tree`(可复用 Factory,带 `accessory` 局部 slot)、`fileDrag` 均在默认组合里。
-- npm 上已有 `0.2.3-alpha.2` → 下一个适配目标是 0.2.3 线。
+- 已适配 0.3.0-rc.1(React 19、`engines.dsh` 0.3 线)→ 下一个适配目标是 0.3 正式版。
 
 ---
 
@@ -145,6 +145,20 @@ built-ins → remove duplication.
 
 **上游请求**:`sidebar.files.tree` 的扩展需求已整理为可直接提交的文档 [`docs/upstream-requests/0001-sidebar-files-tree-reuse.md`](./docs/upstream-requests/0001-sidebar-files-tree-reuse.md)。
 
+### 0.21 — 展示元数据 + 最近打开(Display metadata & recent files)
+
+> 主题:插件管理器里的展示缺口(图标 / 标题 / 描述 / 详情页)与「刚看过的文件」这条最短路径。
+> 进度:**0.21.0 本轮交付**,四项全部落地(未 npm publish)。
+
+| # | 工作项 | 依据 | 验收 | 规模 |
+|---|---|---|---|---|
+| 1 ✅ | **统一展示元数据**:包根 `icon.svg`、`locale/en.json` / `locale/zh.json`(`meta.title` / `description` / `detail`)、`docs/DETAIL*.md` + 单图 `docs/preview.svg` | `host-plugin.md` / `plugin-details.md` / `artwork.md` 的展示清单 | 插件管理器不再回退 npm 包名/默认图形;`./icon`、`./locale/*.json` 可导出,`files` 含 `icon.svg` / `locale` / `docs` | S |
+| 2 ✅ | **「最近打开」分组**:打开预览或插入引用后进入树顶分组(MRU ≤8),按 Session 持久化,可清空、键盘可达 | README backlog「最近文件」;现有 `panel-state` 的 localStorage 模式可复用 | 重开面板/刷新后仍在;与普通行共享预览/菜单/拖拽;↑↓/→/← 可进入与收起 | M |
+| 3 ✅ | **加载失败可恢复**:本地化失败原因 + 行内「重试」 | 现有错误态只显示原始错误串 | 失败目录原地重载恢复,不必切工作区 | S |
+| 4 ✅ | **空态 / 搜索态打磨**:空目录提示、按名搜索进度、无结果清除搜索、Esc 清空、`aria-label` | 现有空态只有「无工作区」与无命中两处 | 空目录不再空白;搜索不再先闪「没有匹配」;DOM 用例覆盖 | S |
+
+**验证**:`npm test` 340 例全绿(含最近文件单测 12 例、DOM 用例 10 例、展示元数据守卫 9 例),`typecheck`/`build` 全绿。
+
 ## 3. 明确不做 / Non-goals
 
 - ❌ 重写内置文件树或内置预览(平台已提供,重复实现只会漂移)。
@@ -175,6 +189,7 @@ built-ins → remove duplication.
 | 版本 | 主题 | 关键内容 |
 |---|---|---|
 | **0.12.0** | rc.5 适配 + 原生 tab | 清单/依赖对齐、macOS 拖拽区、原生右侧栏 tab、平台右键菜单、实时刷新、`@` 搜索改 ripgrep |
+| **0.21.0** | 展示元数据 + 最近打开 | icon / locale / DETAIL / preview 展示元数据;「最近打开」分组(按会话持久化);加载失败重试;空态与搜索态打磨 |
 | **0.13.0** | 平台收尾 | 8 种语言、快捷键命令、tab/引导页图标、按会话状态保活、ARIA tree + 键盘导航、行内省略号、大仓库渲染预算 |
 | **0.14.0** | Host 一等 Remote | `workspaceExplorer.write` / `contentSearch` 走 Typert Remote;删除全部 `/dsh-we/api/*` 与自建门禁;内容搜索改打包 ripgrep |
 | **0.17.0** | 预览交给平台 | 删除自绘预览与 `peekLines`,行激活走平台文档预览;编辑保留为模态(版本冲突 + diff 回看);预览头部动作;DOM 集成闸门(38 例)与漏翻守卫 |
