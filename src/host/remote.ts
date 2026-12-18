@@ -32,7 +32,7 @@ import { dirname, normalize as normalizePath, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService, principalOf } from '@deepseek-ai/dsh-typert-protocol'
 import {
   SEARCH_MAX_FILE_BYTES, SEARCH_MAX_FILES, SEARCH_MAX_HITS, SEARCH_MAX_PER_FILE,
   searchContent, type ContentSearchResult, type SearchOptions,
@@ -79,6 +79,14 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'workspace-explorer/write-failed': { readonly reason?: string }
     /** 宿主没有挂载 `dsh-workspace-changes`,或该事件对应的摘要已随 Session 释放。 */
     'workspace-explorer/changes-unavailable': { readonly seq?: number }
+    /**
+     * 非 owner 调用方携带 wire `sessionId` 访问会话作用域能力。
+     *
+     * 平台 `RemoteInvocation` 只暴露连接级 Peer 与 `principal`,不暴露调用方
+     * 当前聊天 Session;因此非 owner 调用方无法被服务端绑定到其声称的会话,
+     * 一律拒绝而不是信任入参(M12)。
+     */
+    'workspace-explorer/session-not-bound': { readonly sessionId?: string }
   }
 }
 
@@ -193,6 +201,13 @@ export interface SessionsLike {
 export interface WriteHooks {
   /** 允许的根目录;`null` 表示宿主没有任何可信根目录 → 默认拒绝。 */
   roots: readonly string[] | null
+  /**
+   * 测试接缝:在首次校验 / 冲突检测之后、原子写入之前的最终复核之前调用。
+   *
+   * 只有单元测试会传入它来把「父目录被换成符号链接」的竞态固定在这个窗口;
+   * 它不是 Remote wire 字段,也不会从请求里读取。
+   */
+  beforeWrite?: (abs: string) => void | Promise<void>
 }
 
 /** 把路径折叠成可与白名单比较的绝对路径(折叠 `..`/`.`/重复分隔符)。 */
@@ -378,6 +393,65 @@ export async function isSymlinkTarget(targetAbs: string): Promise<boolean> {
   }
 }
 
+/** `.git` 目录名(比较前折叠大小写与 Windows 的尾随点/空格别名)。 */
+const GIT_DIR_NAME = '.git'
+
+/**
+ * 单个路径段是否是 `.git` 的等价写法。
+ *
+ * - 大小写不敏感:`.GIT` / `.Git` 也拒绝(即使在大小写敏感的 POSIX 上,多拒
+ *   一个不会误伤正常源码,却能避免「换平台/换文件系统后变成 `.git`」);
+ * - Windows 会去掉段尾的点与空格:`.git.` / `.git ` 同样指向 `.git`;
+ * - Unicode NFC 归一化,避免分解形式绕过。
+ */
+function isGitSegment(segment: string): boolean {
+  const folded = segment.normalize('NFC').replace(/[. ]+$/u, '').toLowerCase()
+  return folded === GIT_DIR_NAME
+}
+
+/**
+ * 绝对或相对路径是否含任一 `.git` 等价段(同时按 `/` 与 `\` 切分)。
+ * @param path - 已解析或待解析的路径字符串。
+ * @returns 命中 `.git` 段时为 true。
+ */
+export function hasGitSegment(path: string): boolean {
+  return path.split(/[\\/]+/u).some((segment) => isGitSegment(segment))
+}
+
+/** 最终写入前对父目录与目标的复核结果。 */
+export type WriteTargetCheck = 'ok' | 'parent-escapes' | 'symlink-target' | 'protected-path'
+
+/**
+ * 原子写前的再复核:父目录的 realpath 与目标都必须仍落在允许根的真实路径内。
+ *
+ * 首次 `staysInsideRealRoot` / `isSymlinkTarget` 与 `writeFileAtomic` 之间存在
+ * 一个可被并发替换父目录的窗口;在真正落盘前立刻重查:
+ * - 目标当前是符号链接 → `symlink-target`(拒绝写穿 / 拒绝替换链接);
+ * - 父目录(或尚不存在的父目录的最近已存在祖先)realpath 越界 → `parent-escapes`;
+ * - 目标已存在时其 realpath 也必须仍在根内;
+ * - 解析后的真实目标含 `.git` 段(例如工作区里 `alias -> .git` 的符号链接)
+ *   → `protected-path`,堵住绕过词法 `.git` 检查的路径。
+ *
+ * 注意:Node 的 `fs` 没有 `openat`/目录 fd 绑定路径的便携 API,最终复核之后到
+ * `writeFileAtomic` 的 `rename` 之间仍是理论上的极窄窗口;这层复核把「检查→写入」
+ * 从一次校验收紧到紧邻落盘前的再校验,并把可稳定复现的替换窗口关掉。
+ *
+ * @param realRoot - 允许根的真实路径(锚点)。
+ * @param targetAbs - 待写入的绝对路径。
+ */
+export async function checkWriteTarget(realRoot: string, targetAbs: string): Promise<WriteTargetCheck> {
+  if (await isSymlinkTarget(targetAbs)) return 'symlink-target'
+  const realTarget = await realpathOfNearest(targetAbs)
+  if (realTarget === null || !isUnderRealPath(realRoot, realTarget)) return 'parent-escapes'
+  if (hasGitSegment(realTarget)) return 'protected-path'
+  // 空 rel 指向根目录自身:不是写穿父目录(随后 writeFileAtomic 会因目标是目录失败,
+  // 保留既有 write-failed 行为),不应被误判为「父目录越界」。
+  if (canonicalPathForCompare(realTarget) === canonicalPathForCompare(realRoot)) return 'ok'
+  const realParent = await realpathOfNearest(dirname(targetAbs))
+  if (realParent === null || !isUnderRealPath(realRoot, realParent)) return 'parent-escapes'
+  return 'ok'
+}
+
 /**
  * 把「根目录 + 相对路径」解析为绝对路径,并校验 rel 不含危险段。
  * @returns 绝对路径或错误码(与旧实现一致)。
@@ -385,8 +459,14 @@ export async function isSymlinkTarget(targetAbs: string): Promise<boolean> {
 export function resolveRel(root: string, rel: string): { abs: string } | { error: string } {
   if (root === '') return { error: 'missing-root' }
   if (rel !== '') {
+    // Windows 下 `\` 是分隔符;旧实现只按 `/` 切段,`.git\config` 会绕过
+    // `.git` 保护,因此统一拒绝任何含反斜杠的 rel(跨平台语义一致)。
+    if (rel.includes('\\')) return { error: 'bad-rel' }
     const segs = rel.split('/')
     if (segs.some((s) => s === '' || s === '.' || s === '..')) return { error: 'bad-rel' }
+    // `.git/**` 可被后续 git 操作当作执行点(config / hooks);拒绝等价大小写、
+    // 尾随点/空格与嵌套形式。
+    if (segs.some(isGitSegment)) return { error: 'protected-path' }
   }
   return { abs: rel === '' ? root : root.replace(/\/+$/u, '') + '/' + rel }
 }
@@ -651,16 +731,36 @@ export async function writeWorkspaceFile(request: WriteRequest, hooks: WriteHook
   if (allowed === null) {
     throw new RemoteError('workspace-explorer/root-not-allowed', `write root is not an allowed workspace: ${request.root}`, { root: request.root })
   }
+  // `.git` 保护覆盖请求根(例如 root=/ws/.git)与完整目标路径;不只看 rel,
+  // 否则把 root 指到 `.git` 再写 `config` 就绕过了。
+  if (hasGitSegment(allowed.requested)) {
+    throw new RemoteError('workspace-explorer/path-escapes-root', 'writing inside .git is not allowed', { path: allowed.requested })
+  }
   const resolved = resolveRel(allowed.requested, request.rel)
   if ('error' in resolved) {
     throw new RemoteError('workspace-explorer/path-escapes-root', `invalid relative path: ${request.rel}`, { path: request.rel })
   }
   const abs = resolved.abs
+  if (hasGitSegment(abs)) {
+    throw new RemoteError('workspace-explorer/path-escapes-root', 'writing inside .git is not allowed', { path: abs })
+  }
   if (!await staysInsideRealRoot(allowed.realRoot, abs)) {
     throw new RemoteError('workspace-explorer/path-escapes-root', `path escapes its workspace: ${request.rel}`, { path: abs })
   }
   if (await isSymlinkTarget(abs)) {
     throw new RemoteError('workspace-explorer/symlink-target', `refusing to write through a symlink: ${request.rel}`, { path: abs })
+  }
+  // 词法 `.git` 检查之外再按真实路径查一次:工作区里的符号链接(如 `alias -> .git`)
+  // 或解析后的父目录落在 `.git` 内时,同样拒绝。
+  const firstCheck = await checkWriteTarget(allowed.realRoot, abs)
+  if (firstCheck === 'symlink-target') {
+    throw new RemoteError('workspace-explorer/symlink-target', `refusing to write through a symlink: ${request.rel}`, { path: abs })
+  }
+  if (firstCheck === 'protected-path') {
+    throw new RemoteError('workspace-explorer/path-escapes-root', 'writing inside .git is not allowed', { path: abs })
+  }
+  if (firstCheck === 'parent-escapes') {
+    throw new RemoteError('workspace-explorer/path-escapes-root', `parent directory resolved outside the workspace: ${request.rel}`, { path: abs })
   }
   const size = Buffer.byteLength(request.content, 'utf-8')
   if (size > WRITE_MAX_BYTES) {
@@ -685,6 +785,19 @@ export async function writeWorkspaceFile(request: WriteRequest, hooks: WriteHook
       currentSize: previous.size,
       currentVersion: versionOf(previous),
     })
+  }
+  // 首次校验到落盘之间,父目录可能被换成指向工作区外的符号链接;测试接缝
+  // 之后再做一次紧邻写入的 realpath / 符号链接复核(封住可复现的 TOCTOU 窗口)。
+  await hooks.beforeWrite?.(abs)
+  const targetCheck = await checkWriteTarget(allowed.realRoot, abs)
+  if (targetCheck === 'symlink-target') {
+    throw new RemoteError('workspace-explorer/symlink-target', `refusing to write through a symlink: ${request.rel}`, { path: abs })
+  }
+  if (targetCheck === 'parent-escapes') {
+    throw new RemoteError('workspace-explorer/path-escapes-root', `parent directory resolved outside the workspace: ${request.rel}`, { path: abs })
+  }
+  if (targetCheck === 'protected-path') {
+    throw new RemoteError('workspace-explorer/path-escapes-root', 'writing inside .git is not allowed', { path: abs })
   }
   try {
     // 原子替换:同目录临时文件 + rename,读者只会看到旧内容或完整新内容;符号链接
@@ -778,6 +891,24 @@ export class WorkspaceExplorerService extends TypertRemoteService {
   }
 
   /**
+   * 非 owner 调用方不得用 wire `sessionId` 扩大根白名单或读取会话摘要。
+   *
+   * 平台 `RemoteInvocation`(见 `@deepseek-ai/dsh-typert-protocol`)只给出连接级
+   * `peer` 与 `principal`,没有「调用方当前聊天 Session」字段;`peer` 按已认证的
+   * 浏览器/配对设备建立,同一个 Peer 可以浏览多个 Session。因此服务端无法把
+   * wire `sessionId` 与调用方绑定:owner 调用方以 owner 身份本来就可访问其全部
+   * Session(残余风险见 README「Security notes」);非 owner 调用方一律 fail-closed。
+   *
+   * @param invocation - 当前 Remote 调用(`this.ctx.invocation`);非 Remote 调用为 undefined。
+   * @param sessionId - 请求携带的 Session id。
+   * @throws RemoteError(`workspace-explorer/session-not-bound`) 非 owner 且携带了 sessionId。
+   */
+  private assertSessionCaller(invocation: Context['invocation'], sessionId: string | undefined): void {
+    if (sessionId === undefined || principalOf(invocation) === undefined) return
+    throw new RemoteError('workspace-explorer/session-not-bound', 'sessionId is not bound to a non-owner caller', { sessionId })
+  }
+
+  /**
    * 保存一个工作区文本文件。
    * @param request - 根目录、相对路径、完整内容与可选的冲突检测字段。
    * @param signal - 调用方的取消信号(写入开始后由原子替换自行完成)。
@@ -786,6 +917,7 @@ export class WorkspaceExplorerService extends TypertRemoteService {
   @Remote
   async write(request: WriteRequest, signal: AbortSignal): Promise<WriteResult> {
     const parsed = parseWriteRequest(request)
+    this.assertSessionCaller(this.ctx.invocation, parsed.sessionId)
     signal.throwIfAborted()
     return writeWorkspaceFile(parsed, { roots: this.explorerRoots(parsed.sessionId) })
   }
@@ -799,6 +931,7 @@ export class WorkspaceExplorerService extends TypertRemoteService {
   @Remote
   async contentSearch(request: ContentSearchRequest, signal: AbortSignal): Promise<ContentSearchResult> {
     const parsed = parseContentSearchRequest(request)
+    this.assertSessionCaller(this.ctx.invocation, parsed.sessionId)
     const roots = this.explorerRoots(parsed.sessionId)
     // 与写入同一套复核:请求根经 realpath 后必须仍在允许根的真实路径内,
     // 否则 `registered/link -> /tmp/out` 会把 rg 的 cwd 设到工作区外(M5)。
@@ -841,6 +974,7 @@ export class WorkspaceExplorerService extends TypertRemoteService {
   @Remote
   async changesSummary(request: ChangesSummaryRequest, signal: AbortSignal): Promise<ChangesSummaryResult> {
     const parsed = parseChangesSummaryRequest(request)
+    this.assertSessionCaller(this.ctx.invocation, parsed.sessionId)
     signal.throwIfAborted()
     const changes = this.services.changes
     if (changes === undefined) {

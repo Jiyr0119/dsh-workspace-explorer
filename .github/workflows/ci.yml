@@ -30,7 +30,8 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        # 与 publish.yml 同一条可复现安装:严格按已提交的 package-lock.json 安装。
+        run: npm ci
 
       - name: Unit tests (vitest, jsdom)
         run: npm test

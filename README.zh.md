@@ -5,6 +5,7 @@
 界面标签为**「文件检索」**(包名沿用原来的 workspace-explorer)。
 
 [![License](https://img.shields.io/github/license/Jiyr0119/dsh-workspace-explorer)](LICENSE)
+[![CI](https://github.com/Jiyr0119/dsh-workspace-explorer/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-workspace-explorer/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
@@ -15,44 +16,50 @@
   ⭐ 顺手留颗 Star,作者能高兴一整天 &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-workspace-explorer">行,给你一颗 Star</a>
 </p>
 
-> 给 DeepSeek Harness Web UI 的**文件检索**面板:从右侧栏引导页、⌘/Ctrl+Shift+E 或 `/files` 打开为**原生右侧栏 tab**——浏览当前工作区目录树、按文件名/内容搜索,并把规范的 `@路径` 引用发给大模型(会话头部入口默认可关,不挤占界面)。
+> 给 DeepSeek Harness Web UI 的**文件检索**面板:从右侧栏引导页、⌘/Ctrl+Shift+E 或 `/files` 打开为**原生右侧栏 tab**——浏览当前工作区目录树,点击文件用平台原生预览打开,用行尾按钮 / 拖拽 / 多选 / 右键菜单插入规范的 `@路径` 引用或文件内容,按文件名与内容搜索并高亮片段,查看「最近打开」分组,并在保存前做版本冲突检测与内联 diff。目录读取走平台 `workspaceFiles` 通道;只有点「保存」才会写入;插件不联网。
 
 灵感来自 VS Code / Cursor 的项目目录树,弥补 DSH 添加工作台后没有目录视图的空白。
 
 ## 🖥 演示 Demo
 
-![dsh-workspace-explorer 演示](demo/preview.gif)
+![dsh-workspace-explorer 演示](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/demo/preview.gif)
 
-*演示 GIF(录制于 v0.5.1)。此后界面已迁到平台能力:预览是 DSH 原生文档预览,编辑是带版本冲突检测与内联 diff 的模态。*
+*演示 GIF(录制于 v0.5.1,历史素材)。此后界面已迁到平台能力:预览是 DSH 原生文档预览,编辑是带版本冲突检测与内联 diff 的模态。*
+
+## 真实运行面板
+
+![真实运行面板:v0.21.2 的「文件检索」标签停靠在 DSH 右侧栏](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/live-panel-dsh-0.3.0-rc.3-v0.21.2.png)
+
+*真实运行实拍(非夹具):DSH **0.3.0-rc.3** Web 在隔离 profile 中运行(1280×800 深色、中文界面),右侧栏停靠本插件 v0.21.2 的「文件检索」标签;图上标注了包名与版本。*
 
 <details>
-<summary><b>截图</b> Screenshots</summary>
+<summary><b>历史截图</b> Historical screenshots</summary>
 
-*文件页:停靠在 DSH 原生右侧栏 tab 里的工作区目录树。*
+*早期版本的历史夹具图(中文界面):文件页 —— 停靠在 DSH 原生右侧栏 tab 里的工作区目录树。*
 
-![文件页](assets/screenshots/panel.png)
-
-*ARIA tree:键盘 roving 焦点环与平台右键菜单。*
-
-![目录树与键盘焦点](assets/screenshots/tree.png)
+![文件页](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/panel.png)
 
 *搜索:文件名匹配 + 内容命中,带高亮片段与 `:line` 行号。*
 
-![文件名与内容搜索](assets/screenshots/search.png)
+![文件名与内容搜索](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/search.png)
 
 *「本轮改动」:本轮改过的每个文件与 `+N −M`。*
 
-![本轮改动分组](assets/screenshots/changes.png)
+![本轮改动分组](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/changes.png)
 
 *保存后的编辑模态:`+8 −1` 与 unified diff。*
 
-![编辑模态与 unified diff](assets/screenshots/edit.png)
+![编辑模态与 unified diff](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/edit.png)
+
+*ARIA tree:键盘 roving 焦点环与平台右键菜单。*
+
+![目录树与键盘焦点](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/tree.png)
 
 *设置页:噪声目录、文件大小、引用格式与宽度,保存在 Profile 里。*
 
-![设置页](assets/screenshots/settings.png)
+![设置页](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/settings.png)
 
-*全部截图都由 [`tools/screenshot/`](tools/screenshot/) 用真实组件 + 固定夹具渲染(`npm run screenshots`),不是手绘 mock;平台自己的文档预览未被仿制。*
+*以上为历史截图,由 [`tools/screenshot/`](tools/screenshot/) 用真实组件 + 固定夹具渲染(`npm run screenshots`),不是手绘 mock;平台自己的文档预览未被仿制。当前真实运行面板见上方「真实运行面板」;展示顺序由 `screenshots.json` 声明。*
 
 </details>
 
@@ -101,11 +108,10 @@ dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 
 (或在 DSH 市场点击安装按钮)。安装后打开右侧栏,在引导页选**「文件检索」**(或按 ⌘/Ctrl+Shift+E、输入 `/files`);必要时重启或硬刷新 Web UI。这是零配置、免构建的路径。
 
-**方式二 · npm 源码包(手动粘贴)**
-`npm install @jiyr0119/dsh-workspace-explorer` — 内含 `dynamic/host.js` / `dynamic/client.js`,按方式三粘贴即可,版本随 semver 发布。
+**方式二 · 旧动态粘贴(已弃用,仅源码保留)**
+旧的*动态 Cordis 插件*(`dynamic/host.js` + `dynamic/client.js`)已**弃用**,且**不再随 npm 包发布**(`files` 已移除 `dynamic/`)。它**不是本包的 Host 入口**:`main` 是 `lib/index.js`(`workspaceExplorer` Typert Remote 服务),浏览器半区由 `lib/client.js` 提供,两者都由方式一安装。旧文件只留在 git 里作旧环境的历史参考——新安装不要使用;它们依赖旧的 `harness.handle` / `host.call` 桥,不受当前安全硬化覆盖。
 
-**方式三 · 动态插件粘贴(零构建备用)**
-*动态 Cordis 插件*:无需构建、无需改任何配置,适合快速尝试或没有商店的环境。
+如确需复现旧零构建环境,文件仍在源码仓库里可见:
 
 1. 在 DSH Web UI 中让 Agent 执行 `cordis_define`(或使用动态插件面板),`idPrefix` 填 `wsex`
 2. 将 [`dynamic/host.js`](./dynamic/host.js) 全文粘贴到 **Host 代码**
@@ -117,14 +123,14 @@ dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 
 > ⚠️ **常见误解**:收录本身不会自动安装任何东西 —— 用户仍需点安装。方式一安装后即出现完整 UI(原生 bundle,v0.4.0+ 已验证 `dsh plugin add` 干净安装、无启动报错)。
 
-详细步骤见 [`docs/install.md`](./docs/install.md);后续线路见 [`ROADMAP.md`](./ROADMAP.md)(平台收尾 → Host 一等 Remote → 与内置能力互补)。
+详细步骤见 [`docs/install.md`](./docs/install.md);后续线路见 [`ROADMAP.md`](./ROADMAP.md)。
 
 ### 使用
 
-1. 点击会话头部右上角的**「文件检索」胶囊按钮**(功能名称 + 文件夹图标,与 Session log 按钮同排)打开弹窗
+1. 从右侧栏引导页选**「文件检索」**、按 ⌘/Ctrl+Shift+E、或输入 `/files`,面板会停靠为右侧栏原生 tab(设置里的「在会话头部显示入口」可重新加回会话头部胶囊)
 2. 展开目录浏览文件
-3. 点击文件,或把它拖进聊天输入框,然后发送
-4. 用弹窗顶部的「设置」Tab(或 DSH 设置 → 工作区资源管理器)调整面板行为
+3. 点击文件用平台原生预览打开,或拖进聊天输入框 / 用行尾按钮 / 右键菜单插入 `@` 引用或文件内容后发送
+4. 用面板顶部的「设置」Tab(或 DSH 设置 → 工作区资源管理器)调整面板行为
 
 ## 目录结构
 
@@ -145,28 +151,65 @@ dsh-workspace-explorer/
 │       └── pages.yml     # 部署 demo/ 到 GitHub Pages(手动;预览已隐藏)
 ├── docs/
 │   ├── install.md        # 安装指南
-│   ├── native-package.md # 原生 DSH 包路线(上游 PR 草图)
+│   ├── DETAIL.md / DETAIL.zh.md # 插件管理器详情页(单图)
+│   ├── preview.svg       # 640×300 详情页配图
+│   ├── native-package.md # 原生 DSH 包路线与 Remote 架构记录
 │   └── publish.md        # 发布流程(GitHub + npm)
-└── src/
-    ├── host.js           # Host 半区:fs 列目录 + ws-tree.list RPC
-    └── client.js         # Client 半区:面板 + 图标 + 拖拽
+├── src/
+│   ├── index.ts          # 原生 Host 半区:Config + workspaceExplorer Remote 服务
+│   ├── host/
+│   │   ├── remote.ts     # write / contentSearch / changesSummary + 路径守卫
+│   │   └── search.ts     # 有界、可取消的 ripgrep 内容搜索
+│   └── client/
+│       ├── index.tsx     # 原生 Client 半区:tab + 目录树 + 搜索 + 拖拽 + 设置
+│       ├── editor.tsx    # 带冲突检测与内联 diff 的编辑模态
+│       ├── platform.ts   # 平台 Remote 面(workspaceFiles / workspaceExplorer)
+│       ├── changes.ts    # 「本轮改动」行
+│       ├── recent.ts     # 按 Session 的「最近打开」(MRU)
+│       ├── panel-state.ts# 按 Session 的根目录 / 展开 / 搜索词 / tab 快照
+│       ├── slots.ts      # 崩溃安全槽位注册
+│       └── panel.module.css
+├── assets/screenshots/   # 真实组件截图(由 tools/screenshot/ 渲染)
+├── screenshots.json      # 市场展示顺序(相对路径,前两张=市场图)
+├── tools/
+│   ├── screenshot/       # 确定性截图 harness(加载真实 lib/client.js)
+│   ├── smoke/            # 真 Chrome 冒烟门禁
+│   └── repro/            # 产物逐字节可复现校验
+├── test/                 # Vitest node + jsdom 测试
+├── dynamic/              # 已弃用的旧动态粘贴半区(不发布、非 Host 入口)
+├── index.js              # 已弃用的旧辅助入口(不被 main 加载、不发布)
+└── lib/                  # 构建产物(lib/index.js + lib/client.js + lib/types)
 ```
 
 ## 实现要点
 
 | 能力 | 机制 |
 |---|---|
-| 目录读取 | Host `fs.resolve` / `fs.listDir` |
-| Host→Client 通信 | `harness.handle('ws-tree.list' / 'ws-tree.peek')` ↔ `host.call(...)` |
-| 弹窗 | `shell.overlay` 槽位(`useWorkspaces` / `useSessions`),位置在会话头部与输入框之间实时测量 |
-| 开关按钮 | `conversation.session.header.utilities` 槽位(「文件检索」胶囊:名称 + 图标) |
+| 目录列表、分页读取、按名搜索、实时刷新 | 平台 `ctx.remote.workspaceFiles`(绑定 Session、感知沙箱) |
+| 保存 + 内容搜索 | 本插件自己的 `ctx.remote.workspaceExplorer` Remote 命名空间(`write` / `contentSearch` / `changesSummary`) |
+| 面板外壳 | 原生右侧栏 tab(`sidebarRight.openTab`);旧版 DSH 回退为 `shell.overlay` 浮层 |
+| 会话头部入口(可选) | `conversation.session.header.utilities` 槽位,默认关闭(`headerEntry` 设置) |
+| 行内动作 | 平台共享 `file` / `directory` 右键菜单 + 行尾插入按钮 / 拖拽 / 多选 |
+| 预览 | 平台原生文档预览(`sidebarRight.openResource`) |
+| 「本轮改动」 | 平台 `workspace/changes` 事件 + `workspaceExplorer.changesSummary` |
 | 写入输入框 | `conversation.input.dock` → `inputActions.setDraft` |
 | 拖拽插入 | HTML5 DnD;输入框内走原生光标插入,其他位置追加 |
-| 主题适配 | `--dsw-alias-*` CSS 变量(浅/深色自动) |
+| 设置 | Host `Config`(`.volatile()` schema)+ DSH settings 域 `configForms`;缺失时内存回退 |
+| 主题适配 | `--dsw-alias-*` CSS 变量(浅/深色自动);信息性文本满足 AA 对比度 |
+
+## 安全边界
+
+Remote 面按 **owner** 调用方(本机用户 / 已配对的 owner 设备)设计;平台 Gateway 仍负责 Peer 身份、授权与取消,其余由插件自己校验:
+
+- **写入根** — 只允许已登记工作区、部署 workspace 根,以及 wire `sessionId` 对应 Session 的 cwd;请求根必须词法落在允许根之下,**并且**允许根与请求根都经 `realpath` 解析,包含性以允许根的真实路径为锚点。
+- **写入目标** — `rel` 只按 `/` 切段;`..`、`.`、空段与任何 `\` 一律拒绝;`.git` 段(大小写不敏感、嵌套、尾随点/空格别名)与指向 `.git` 的 root 一律拒绝;拒绝符号链接目标;并在原子替换前**紧邻落盘再复核**父目录与目标的 `realpath` / `lstat`,父目录被换成工作区外符号链接时拒绝。内容上限 8 MiB,支持 `expectedSize` / `expectedVersion` 冲突检测与原子替换。
+- **内容搜索** — 同一套真实根包含性;打包 ripgrep 使用 `--no-config`、固定字符串,调用方上限只能收紧服务端上限,并有 15 秒超时与输出上限。
+- **`sessionId` 来自 wire。** 平台 `RemoteInvocation` 只暴露连接级 `peer` 与 `principal`,没有调用方聊天 Session 身份(Peer 按已认证浏览器/配对设备建立,同一 Peer 可浏览多个 Session;平台自己的 `workspaceFiles` 也从 wire 接收 `sessionId`)。非 owner 调用方携带 `sessionId` 会被拒绝(`workspace-explorer/session-not-bound`);owner 调用方仍可指定 Session —— 在 owner-only 边界内可接受。若未来 DSH 允许非 owner 访问本插件,需先由平台提供会话绑定再依赖 `sessionId`。
+- **旧入口** — `index.js` 与 `dynamic/*` 已弃用,不被 `main` 加载,也不随 npm 包发布。`npm run repro` / `npm run smoke` 分别门禁可复现产物与真实浏览器 UI;发布使用 `npm ci`(提交的锁文件)与 `--provenance`。
 
 ## 版本
 
-当前版本 **v0.21.0**:Host 半区使用**零自建路由**形态——面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域。v0.21.0 补齐统一展示元数据(图标、中英 locale 元数据、单图详情页),新增「最近打开」分组、目录加载失败重试与更清晰的空态/搜索态。
+当前版本 **v0.21.2**:Host 半区使用**零自建路由**形态——面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域。v0.21.0 补齐统一展示元数据(图标、中英 locale 元数据、单图详情页),新增「最近打开」分组、目录加载失败重试与更清晰的空态/搜索态;v0.21.1 让槽位注册崩溃安全;v0.21.2 硬化写入路径(拒绝 `.git`、TOCTOU 复核)、发布改为 `npm ci` + `--provenance`、从 npm 包移除旧 `dynamic/` 半区、信息性文本满足 AA 对比度,并补齐 tab/设置页 ARIA。
 变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## Roadmap
@@ -207,6 +250,13 @@ dsh-workspace-explorer/
 - [x] **「最近打开」分组** — 按会话持久化的树顶折叠分组(最新在前,最多 8 个),支持键盘导航与一键清空
 - [x] **加载失败可重试** — 本地化原因 + 行内重试
 - [x] **空态与搜索态打磨** — 空目录提示、按名搜索进度、清除搜索、Esc 清空与无障碍标签
+
+**已完成 ✅ — v0.21.2(硬化 + 市场物料)**
+
+- [x] **写入硬化** — 拒绝 `.git/**` 写入(大小写/反斜杠/尾随点别名);拒绝反斜杠相对路径;原子替换前再次复核父目录与目标
+- [x] **可复现发布** — 提交锁文件 + CI/发布 `npm ci`、`--provenance`,peer 冲突靠修依赖声明解决
+- [x] **旧入口清理** — `dynamic/` 从 `files` 移除;`index.js` / `dynamic/*` 标记 deprecated(非 Host 入口)
+- [x] **无障碍与市场** — 信息性文本 AA 对比度、tab/设置页 ARIA、行内键盘插入、`screenshots.json`、README/awesome 文案更新
 
 **搁置 Backlog**(出现真实需求再做)
 

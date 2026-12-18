@@ -7,7 +7,7 @@
  * 写入与内容搜索用本插件自己的 `ctx.remote.workspaceExplorer`(0.14 起不再有自建 HTTP 路由)。
  * 浏览器 bundle(src/client/index.tsx → lib/client.js,__ModuleLoader__ 格式)。
  */
-import { Component, useCallback, useEffect, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import styles from './panel.module.css'
 import { basename, extOf, fmtSize } from './format'
@@ -46,6 +46,8 @@ const MAX_RESTORE_DIRS = 50
 const TAB_ID = '@jiyr0119/dsh-workspace-explorer'
 /** tab 类型:页面类型(不认领资源地址),由 `ctx.sidebarRight.openTab(kind)` 打开。 */
 const TAB_KIND = 'workspace-explorer'
+/** 浮层形态(旧版回退)的区域 id:HeaderAction 的 `aria-controls` 指向它。 */
+const POPUP_REGION_ID = 'dshwe-popup-region'
 /**
  * 所有 slot 注册点的显式优先级(0.21.1,崩溃安全修复)。
  *
@@ -402,13 +404,23 @@ function iconFor(entry: WsEntry, open: boolean): React.ReactNode {
 // ---------- 共享状态(面板开关 / 输入桥) ----------
 const openListeners = new Set<(v: boolean) => void>()
 let open = false
+/** 浮层形态打开前的焦点元素:关闭时归还(不抢焦点到 BODY)。 */
+let overlayTrigger: HTMLElement | null = null
 const getOpen = (): boolean => open
 const setOpen = (v: boolean): void => { open = v; openListeners.forEach((fn) => fn(open)) }
 const subscribeOpen = (fn: (v: boolean) => void): (() => void) => { openListeners.add(fn); return () => { openListeners.delete(fn) } }
 // 打开/关闭右侧文件弹窗(纯 UI 状态,不驱动壳的 details 列)
 const toggleDrawer = (): void => { setOpen(!getOpen()) }
-// 关闭弹窗
-const closeDrawer = (): void => { setOpen(false) }
+// 关闭弹窗:把焦点还给打开它的元素(HeaderAction / 命令面板输入等),避免落到 BODY。
+const closeDrawer = (): void => {
+  setOpen(false)
+  const target = overlayTrigger
+  overlayTrigger = null
+  if (target !== null && target.isConnected) {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => target.focus())
+    else target.focus()
+  }
+}
 /**
  * 右侧栏是否有可作用的会话面(快捷键 `workspace.explorer.open` 与 `/files`
  * 共用同一判据):原生 tab 形态下问平台 `sidebarRight.commandTarget`;
@@ -455,6 +467,10 @@ const openPanel = (): void => {
         nativeTabListeners.forEach((fn) => fn())
       }
     }
+  }
+  if (!getOpen()) {
+    const active = typeof document === 'undefined' ? null : document.activeElement
+    overlayTrigger = active instanceof HTMLElement ? active : null
   }
   toggleDrawer()
 }
@@ -698,7 +714,9 @@ function HeaderAction() {
   const active = !native && on
   return (
     <button type="button" className={C('dshwe-hicon') + (active ? ` ${C('dshwe-hicon-on')}` : '')}
-      onClick={openPanel} title={tr('drawer.tip')} aria-label={tr('drawer.open')}>
+      onClick={openPanel} title={tr('drawer.tip')} aria-label={tr('drawer.open')}
+      aria-expanded={native ? undefined : active}
+      aria-controls={native ? undefined : POPUP_REGION_ID}>
       <span>{tr('drawer.label')}</span>
       <svg viewBox="0 0 16 16" width={13} height={13} aria-hidden="true">
         <path d={FOLDER_D} fill="currentColor" />
@@ -740,13 +758,18 @@ function SwitchRow(props: { label: string; caption?: string; checked: boolean; o
   )
 }
 function SelectRow(props: { label: string; caption?: string; value: string; options: Array<{ value: string; label: string }>; onChange: (v: string) => void }) {
+  const id = useId()
+  const selectId = `${id}-select`
+  const captionId = `${id}-caption`
   return (
     <div className={C('dshwe-setrow')}>
       <div className={C('dshwe-setinfo')}>
-        <div className={C('dshwe-setlabel')}>{props.label}</div>
-        {props.caption ? <div className={C('dshwe-setcap')}>{props.caption}</div> : null}
+        <label className={C('dshwe-setlabel')} htmlFor={selectId}>{props.label}</label>
+        {props.caption ? <div id={captionId} className={C('dshwe-setcap')}>{props.caption}</div> : null}
       </div>
-      <select className={C('dshwe-setselect')} value={props.value} onChange={(e) => props.onChange(e.target.value)}>
+      <select id={selectId} className={C('dshwe-setselect')} value={props.value}
+        aria-describedby={props.caption ? captionId : undefined}
+        onChange={(e) => props.onChange(e.target.value)}>
         {props.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </div>
@@ -845,6 +868,30 @@ export function Panel(props: {
   const selectedEntries = useRef<Map<string, WsEntry>>(new Map())
   const [selAnchor, setSelAnchor] = useState<string | null>(null)
   const [tab, setTab] = useState<'files' | 'settings'>(persisted?.tab ?? 'files')
+  // Tab 语义(W1):每个实例生成唯一 id;tab 与 tabpanel 双向关联,按钮用 roving tabindex。
+  const idBase = useId()
+  const tabId = (which: 'files' | 'settings'): string => `${idBase}-tab-${which}`
+  const tabPanelId = (which: 'files' | 'settings'): string => `${idBase}-panel-${which}`
+  const tabRefs = useRef<Record<'files' | 'settings', HTMLButtonElement | null>>({ files: null, settings: null })
+  const TAB_ORDER: ReadonlyArray<'files' | 'settings'> = ['files', 'settings']
+  const selectTab = (next: 'files' | 'settings', focus = false): void => {
+    setTab(next)
+    if (!focus) return
+    requestAnimationFrame(() => tabRefs.current[next]?.focus())
+  }
+  /** WAI-ARIA tabs 键盘模型:←/→ 循环切换,Home/End 到首尾并移动焦点。 */
+  const onTabListKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>): void => {
+    const current = TAB_ORDER.indexOf(tab)
+    let next: number | null = null
+    if (ev.key === 'ArrowRight') next = (current + 1) % TAB_ORDER.length
+    else if (ev.key === 'ArrowLeft') next = (current - 1 + TAB_ORDER.length) % TAB_ORDER.length
+    else if (ev.key === 'Home') next = 0
+    else if (ev.key === 'End') next = TAB_ORDER.length - 1
+    if (next === null) return
+    ev.preventDefault()
+    const target = TAB_ORDER[next] ?? 'files'
+    selectTab(target, true)
+  }
   // 「最近打开」:按 Session 持久化的绝对路径(MRU,≤8),只展示落在当前根内的文件。
   // 与面板快照分开存(见 recent.ts):根目录/展开项/搜索词被覆盖时不应清空这份历史。
   const [recent, setRecent] = useState<string[]>(() => loadRecentFiles(sessionId))
@@ -1340,7 +1387,8 @@ export function Panel(props: {
           setContentTruncated(false)
           setContentSearchFailed(true)
           // 安全拒绝要有明确的本地化提示,不能只是「没有匹配」(M5 + UX Top 3)。
-          if (res.code === 'workspace-explorer/root-not-allowed' || res.code === 'workspace-explorer/path-escapes-root') {
+          if (res.code === 'workspace-explorer/root-not-allowed' || res.code === 'workspace-explorer/path-escapes-root'
+            || res.code === 'workspace-explorer/session-not-bound') {
             showFlash(tr('load.fail.notAllowed'))
           }
         }
@@ -1562,6 +1610,14 @@ export function Panel(props: {
       ev.preventDefault()
       ev.stopPropagation()
       applySelection(entry, ev.shiftKey)
+      return
+    }
+    // 无平台右键菜单时的键盘等价路径(W6):I 或 Shift+Enter 插入引用(目录按 Enter 展开)。
+    if (entry.type !== 'directory' && !ev.altKey
+      && ((ev.key === 'i' || ev.key === 'I') && !ev.metaKey && !ev.ctrlKey || (ev.key === 'Enter' && ev.shiftKey))) {
+      ev.preventDefault()
+      ev.stopPropagation()
+      insertMarker(entry)
       return
     }
     if (ev.key === 'Enter' || ev.key === ' ') {
@@ -2102,7 +2158,7 @@ export function Panel(props: {
         <span className={C('dshwe-head-ico')}>
           <svg viewBox="0 0 16 16" width={17} height={17} aria-hidden="true"><path d={FOLDER_D} fill="currentColor" /></svg>
         </span>
-        <div className={C('dshwe-title')}>{tr('panel.title')}{rootLabel ? ` · ${rootLabel}` : ''}</div>
+        <h2 className={C('dshwe-title')}>{tr('panel.title')}{rootLabel ? ` · ${rootLabel}` : ''}</h2>
         <button type="button" className={C('dshwe-icobtn')} onClick={refresh} title={tr('refresh')} aria-label={tr('refresh')}>
           <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89M13.5 1.5v3h-3" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
         </button>
@@ -2112,20 +2168,22 @@ export function Panel(props: {
           </button>
         )}
       </div>
-      <div className={C('dshwe-tabs')} role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'files'}
+      <div className={C('dshwe-tabs')} role="tablist" aria-label={tr('panel.title')} onKeyDown={onTabListKeyDown}>
+        <button type="button" role="tab" id={tabId('files')} aria-controls={tabPanelId('files')} aria-selected={tab === 'files'}
+          tabIndex={tab === 'files' ? 0 : -1} ref={(el) => { tabRefs.current.files = el }}
           className={C('dshwe-tab') + (tab === 'files' ? ` ${C('dshwe-tab-on')}` : '')}
-          onClick={() => setTab('files')}>
+          onClick={() => selectTab('files')}>
           <TabFolderSvg /><span>{tr('tab.files')}</span><span className={C('dshwe-tab-ind')} />
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'settings'}
+        <button type="button" role="tab" id={tabId('settings')} aria-controls={tabPanelId('settings')} aria-selected={tab === 'settings'}
+          tabIndex={tab === 'settings' ? 0 : -1} ref={(el) => { tabRefs.current.settings = el }}
           className={C('dshwe-tab') + (tab === 'settings' ? ` ${C('dshwe-tab-on')}` : '')}
-          onClick={() => setTab('settings')}>
+          onClick={() => selectTab('settings')}>
           <GearSvg /><span>{tr('tab.settings')}</span><span className={C('dshwe-tab-ind')} />
         </button>
       </div>
       {tab === 'files' ? (
-        <div className={C('dshwe-body')}>
+        <div className={C('dshwe-body')} role="tabpanel" id={tabPanelId('files')} aria-labelledby={tabId('files')}>
           <div className={C('dshwe-tree-col')} onKeyDown={(ev) => {
             // 树外的动作/选择条上按 Esc 也要先清搜索(与树内同一作用域)。
             if (ev.key === 'Escape' && filter !== '') {
@@ -2135,7 +2193,7 @@ export function Panel(props: {
             }
           }}>{filesBody}</div>
         </div>
-      ) : <div className={C('dshwe-tabbody')}><SettingsView /></div>}
+      ) : <div className={C('dshwe-tabbody')} role="tabpanel" id={tabPanelId('settings')} aria-labelledby={tabId('settings')}><SettingsView /></div>}
     </div>
   )
 }
@@ -2358,7 +2416,8 @@ function OverlaySurface(props: {
     <div className={C('dshwe-layer')}>
       {dragKind !== null ? <div className={C('dshwe-hint')}><div className={C('dshwe-hint-chip')}><svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true"><path d="M8 3.5v6M5.7 7.2L8 9.5l2.3-2.3M3.5 12.5h9" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" /></svg>{dragKind === 'dir' ? tr('drop.hint.dir') : dragKind === 'attach' ? tr('drop.hint.attach') : tr('drop.hint')}</div></div> : null}
       {on || closing ? (
-        <div className={C('dshwe-popup') + (shown ? ` ${C('dshwe-popup-on')}` : '')}
+        <div id={POPUP_REGION_ID} role="region" aria-label={tr('panel.title')}
+          className={C('dshwe-popup') + (shown ? ` ${C('dshwe-popup-on')}` : '')}
           data-window-drag-exclude="true"
           style={{ top: rect.top, height: rect.height, '--dshwe-base-w': `${width}px` } as React.CSSProperties}>
           <Panel
@@ -2391,7 +2450,9 @@ function loadErrorText(raw: string, code = ''): string {
   if (raw === 'no-remote' || raw === 'workspace-file/no-remote') return tr('load.fail.noRemote')
   // 安全边界拒绝(真实路径越界)给出明确定位,而不是拼半句英文原文。
   if (code === 'workspace-explorer/root-not-allowed' || code === 'workspace-explorer/path-escapes-root'
-    || raw === 'workspace-explorer/root-not-allowed' || raw === 'workspace-explorer/path-escapes-root' || raw === 'outside-workspace') {
+    || code === 'workspace-explorer/session-not-bound'
+    || raw === 'workspace-explorer/root-not-allowed' || raw === 'workspace-explorer/path-escapes-root'
+    || raw === 'workspace-explorer/session-not-bound' || raw === 'outside-workspace') {
     return tr('load.fail.notAllowed')
   }
   return `${tr('load.fail')}${raw}`

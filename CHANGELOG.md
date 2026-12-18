@@ -1,5 +1,43 @@
 # Changelog
 
+## [v0.21.2] - 2026-12-18 — 写入硬化、可复现发布与 AA 收口 / write hardening, reproducible releases, AA polish
+
+### 安全 Security
+
+- **`write` 拒绝 `.git/**`** — `rel` 与目标绝对路径中任何 `.git` 等价段都拒绝:大小写不敏感(`.GIT` / `.Git`)、嵌套(`sub/.git/config`)、Windows 尾随点/空格别名(`.git.` / `.git `),以及把 `root` 指到 `.git` 再写 `config` 的绕过路径;`.github/**` 等正常点目录不受影响 / **`.git/**` writes are refused** — any `.git` segment on `rel` or the resolved target (case-insensitive, nested, trailing dot/space aliases, or a root pointing into `.git`) is rejected with `path-escapes-root`.
+- **相对路径拒绝反斜杠** — `resolveRel` 统一拒绝含 `\` 的 `rel`(Windows 下 `\` 是分隔符,`.git\config` 不能再绕过 `.git` 保护),跨平台语义一致 / **Backslashes in `rel` are rejected** on every platform for consistent cross-platform semantics.
+- **封住检查→写入 TOCTOU** — 首次 `realpath` 包含性 / 符号链接校验之后、`writeFileAtomic` 之前新增 `checkWriteTarget`:父目录(或尚不存在父目录的最近已存在祖先)与目标的 `realpath` 必须仍在允许根的真实路径内,目标仍不得是符号链接;父目录被换成外部符号链接时以 `path-escapes-root` / `symlink-target` 拒绝,不落盘。新增 `WriteHooks.beforeWrite` 测试接缝把竞态窗口固定下来 / **Check-to-write TOCTOU narrowed** — immediately before the atomic replace, the parent directory and target are re-validated by `realpath`/`lstat`; a parent swapped for an outside symlink is rejected before any write. Node's `fs` lacks `openat`/directory-fd APIs, so the residual window after the final re-check is documented.
+- **非 owner 不再信任 wire `sessionId`** — 平台 `RemoteInvocation` 只暴露连接级 `peer` 与 `principal`,没有调用方聊天 Session 身份(同一 Peer 可浏览多个 Session;平台自己的 `workspaceFiles` 也从 wire 取 `sessionId`)。非 owner 调用方携带 `sessionId` 访问 `write` / `contentSearch` / `changesSummary` 一律以 `workspace-explorer/session-not-bound` 拒绝;owner 行为不变。完整残余说明写入 README「Security notes」/ **Non-owner callers cannot use a wire `sessionId`** (`session-not-bound`); owner-only residual documented (upstream has no requester-session binding).
+- **旧 `dynamic/` 半区退出发布包** — `index.js` 与 `dynamic/host.js|client.js` 标注 `DEPRECATED`(明确非 Host 入口、不被 `main` 加载);`package.json#files` 移除 `dynamic`,旧文件仍留在 git 供旧环境参考 / legacy `dynamic/` removed from `files`; `index.js` and `dynamic/*` marked deprecated non-Host entries.
+
+### 修复 Fixed
+
+- **11–12px 信息性文本达到 AA 对比度** — 面板 14 处 `label-caption` / `label-dimmed` 信息文本(大小、提示行、设置说明、diff 注记、搜索命中行号、模态元信息、清空按钮等)统一改用 `label-secondary`(浅色约 5.8:1);`label-dimmed` 只留在装饰性 chevron / 空态图标 / **AA contrast**: informational text now uses `label-secondary`; `label-dimmed` only on decorative glyphs.
+- **Tab 与设置页 ARIA(W1/W2)** — tablist 补 `id` / `aria-controls` / `aria-labelledby` 与 `tabpanel`、roving `tabindex`、←/→/Home/End 键盘切换;设置页两个 `<select>` 由 `<label htmlFor>` 命名并关联说明文字 / tabs/tabpanels are properly associated with roving focus + arrow keys; settings selects have accessible names.
+- **标题、浮层语义与焦点归还(W7)** — 面板标题改为 `<h2>`(重置 margin 保持视觉);浮层 `role="region"` + `aria-label`;会话头部入口补 `aria-expanded` / `aria-controls`;关闭浮层后把焦点还给打开它的元素 / heading, region label, expanded state and focus restore.
+- **无平台右键菜单时的键盘插入(W6)** — 文件行支持 `I` 或 `Shift+Enter` 直接插入引用(目录仍按 Enter 展开);提示行在 8 种语言中补充该快捷键 / row-level `I` / `Shift+Enter` insert fallback.
+- **市场物料与描述 0.21.x 化** — README / README.zh 更新为原生右侧栏 File Search 的实际形态(入口、平台预览、编辑、最近打开、安全边界、真实目录结构),图片改 `raw.githubusercontent.com` 绝对地址并补 CI badge;新增 `screenshots.json`(6 张真实组件截图,前两张 `panel.png` / `search.png` 为市场图;不随 npm `files` 发布,与 starter / write-gate 约定一致);awesome 草稿描述与截图列表同步,移除不存在的 `insert.png` 坏链 / README + awesome copy and `screenshots.json`; broken `insert.png` link removed.
+- **README：加入真实运行面板截图** — 中英文 README 新增「真实运行面板 / Live panel」小节,引用 DSH 0.3.0-rc.3 隔离 profile 实拍(1280×800 深色、中文界面、v0.21.2),旧 6 张组件渲染图改标为历史截图;`screenshots.json` 与 awesome 草稿同步登记新图。
+
+### 构建与发布 Build & release
+
+- **可复现发布(M11)** — `publish.yml` 去掉 `rm -rf node_modules package-lock.json && npm install --legacy-peer-deps`,改为保留 lockfile 的 `npm ci`;`ci.yml` 同步;发布命令加 `--provenance` / publish and CI now run `npm ci` against the committed lockfile; publish uses `--provenance`.
+- **修 peer 冲突而非忽略** — `@testing-library/jest-dom` 从 `^8.0.0` 降到 `^7.0.1`(其 peer 声明 `vitest >= 0.32`,兼容本仓 vitest 4;`@testing-library/jest-dom/vitest` 用法不变),重新生成并提交 `package-lock.json`(含 npm 正常解析出的 peer 包)。`npm ci` 在干净树验证通过 / peer conflict fixed by dependency declaration; lockfile regenerated and `npm ci` verified.
+
+### 测试 Tests
+
+- 新增 `test/write-hardening.test.ts`(19 例):`.git` 大小写/嵌套/反斜杠/尾随点别名/root 指向 `.git`/工作区软链解析进 `.git` 拒绝、正常 `.github` 可写、父目录被换成外部软链(新建与已存在目标)、目标被换成软链、良性工作区内软链切换允许;先红(17 失败)后绿。
+- `test/remote.test.ts` +3 例:M12 非 owner 携带 `sessionId` 被拒、owner / 受信调用保持原行为。
+- 新增 `test/dom/aria-panel.test.tsx`(3 例):heading、tab/tabpanel 关联、方向键/Home、设置页 select 命名、无平台菜单时 `I` / `Shift+Enter` 插入。
+- 新增 `test/market.test.ts`(6 例):`screenshots.json` 真实存在且与 awesome 一致、`files` 不含 `dynamic` / `screenshots.json`、旧入口 deprecated 标记、README 描述与 raw 图片地址、无坏链。
+- `test/a11y-css.test.ts` +2 例:信息文本 token 守卫与 `label-dimmed` 仅装饰图标。
+
+### 验证 Verification
+
+- `npm test`:411 例 / 33 个文件全绿(0.21.1 为 378 例 / 30 个文件;node + jsdom 两个项目)。
+- `npm run typecheck`、`npm run build`、`npm run repro`(16 个 `lib/` 文件跨 checkout 路径逐字节一致、无绝对路径泄漏)、`npm run smoke`(真 Chrome 11/11)全绿;`lib/` 已重建。
+- 干净安装:`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci` 成功(本机 Node 22.21.1 对 jsdom 的 engine 警告不影响安装/测试;CI 的 Node 22 取最新 22.x)。
+
 ## [v0.21.1] - 2026-12-17 — 崩溃安全:slot 注册不再中止 apply / crash-safe slot registration
 
 ### 修复 Fixed

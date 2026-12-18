@@ -71,20 +71,20 @@
 }
 .dshwe-head { display: flex; align-items: center; gap: 8px; flex: none; padding: 14px 16px 12px 18px; border-bottom: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2)); }
 .dshwe-head-ico { color: var(--dsw-alias-state-business-primary, #4176e6); display: inline-flex; flex: none; }
-.dshwe-title { font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dshwe-title { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dshwe-icobtn { border: 0; background: transparent; color: var(--dsw-alias-label-secondary, #9a9a9a); width: 28px; height: 28px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .dshwe-icobtn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.14)); color: var(--dsw-alias-label-primary, #e8e8e8); }
 .dshwe-selrow { display: flex; gap: 8px; padding: 12px 16px 4px; align-items: center; }
 .dshwe-sel, .dshwe-filter { flex: 1; min-width: 0; height: 30px; background: transparent; color: var(--dsw-alias-label-primary, #e8e8e8); border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12.5px; }
 /* 焦点可见(W8/2.4.7):与树行一致的 2px 品牌蓝轮廓,不再只改 1px 边框色 */
 .dshwe-sel:focus-visible, .dshwe-filter:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; border-color: transparent; }
-.dshwe-filter::placeholder { color: var(--dsw-alias-label-caption, #8a8a8a); }
+.dshwe-filter::placeholder { color: var(--dsw-alias-label-secondary, #9a9a9a); }
 .dshwe-filterrow { display: flex; gap: 6px; padding: 0 16px 6px; align-items: center; }
 .dshwe-filter-clear { flex: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary, #9a9a9a); width: 26px; height: 26px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .dshwe-filter-clear:hover { color: var(--dsw-alias-label-primary, #e8e8e8); background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
 .dshwe-addbtn { flex: none; height: 30px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); background: transparent; color: var(--dsw-alias-label-secondary, #9a9a9a); border-radius: 8px; font: inherit; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
 .dshwe-addbtn:hover { color: var(--dsw-alias-label-primary, #e8e8e8); background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
-.dshwe-hintline { display: flex; align-items: center; gap: 6px; padding: 0 18px 8px; color: var(--dsw-alias-label-caption, #8a8a8a); font-size: 11px; }
+.dshwe-hintline { display: flex; align-items: center; gap: 6px; padding: 0 18px 8px; color: var(--dsw-alias-label-secondary, #9a9a9a); font-size: 11px; }
 /* 文件页的两层包裹:面板是 flex 列,.dshwe-tree 的 `flex: 1` 只有在祖先链上有确定高度时才生效。
    这两条规则在 0.17 删除自绘预览时被误删,导致树按内容撑高、被面板 `overflow: hidden` 裁掉
    (表现为「没有滚动条、滚不动」)。改动这两层请连带跑 test/css-classes.test.ts 的守卫。 */
@@ -101,7 +101,7 @@
 .dshwe-row:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; }
 .dshwe-row-menu {
   margin-left: auto; flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center;
-  justify-content: center; border-radius: 6px; color: var(--dsw-alias-label-caption, #8a8a8a);
+  justify-content: center; border-radius: 6px; color: var(--dsw-alias-label-secondary, #9a9a9a);
   cursor: pointer; opacity: 0; transition: opacity .12s ease;
 }
 .dshwe-row:hover .dshwe-row-menu, .dshwe-row:focus-visible .dshwe-row-menu { opacity: 1 }
@@ -124,7 +124,7 @@
 .dshwe-row-sel:hover { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4868b2) 20%, transparent); }
 .dshwe-selbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2)); background: var(--dsw-alias-bg-layer-1, #222); flex: none; }
 .dshwe-selbar-count { flex: 1; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-primary, #e8e8e8); font-variant-numeric: tabular-nums; }
-.dshwe-size { flex: none; color: var(--dsw-alias-label-caption, #8a8a8a); font-size: 11px; font-variant-numeric: tabular-nums; padding-left: 6px; }
+.dshwe-size { flex: none; color: var(--dsw-alias-label-secondary, #9a9a9a); font-size: 11px; font-variant-numeric: tabular-nums; padding-left: 6px; }
 /* ---- 文件图标按钮(可点击打开预览) ---- */
 .dshwe-file-ico-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
@@ -147,7 +147,7 @@
 .dshwe-row-active { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4868b2) 8%, transparent); }
 .dshwe-row-active:hover { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4868b2) 14%, transparent); }
 .dshwe-row-preview-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-business-primary, #4176e6); flex: none; margin-left: 4px; }
-.dshwe-note { padding: 6px 16px; color: var(--dsw-alias-label-caption, #8a8a8a); font-size: 12px; display: flex; align-items: center; gap: 8px; }
+.dshwe-note { padding: 6px 16px; color: var(--dsw-alias-label-secondary, #9a9a9a); font-size: 12px; display: flex; align-items: center; gap: 8px; }
 .dshwe-note-err { color: var(--dsw-alias-state-error-primary, #e5484d); }
 /* 树外状态动作区:重试 / 清除搜索 / 清空最近(可聚焦控件不放 role="tree" 内) */
 .dshwe-tree-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 8px; flex: none; align-items: center; }
@@ -162,14 +162,14 @@
 .dshwe-diffstat { flex: none; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--dsw-alias-state-success-primary, #3fb950); }
 .dshwe-diff { flex: 1; overflow: auto; margin: 0; padding: 4px 12px 10px; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary, #e8e8e8); }
 .dshwe-diff-line { display: flex; gap: 6px; white-space: pre; }
-.dshwe-diff-mark { flex: none; width: 10px; text-align: center; color: var(--dsw-alias-label-caption, #8a8a8a); user-select: none; }
+.dshwe-diff-mark { flex: none; width: 10px; text-align: center; color: var(--dsw-alias-label-secondary, #9a9a9a); user-select: none; }
 .dshwe-diff-text { white-space: pre; }
 .dshwe-diff-add { color: var(--dsw-alias-state-success-primary, #3fb950); }
 .dshwe-diff-add .dshwe-diff-mark { color: inherit; }
 .dshwe-diff-del { color: var(--dsw-alias-state-error-primary, #e5484d); }
 .dshwe-diff-del .dshwe-diff-mark { color: inherit; }
 .dshwe-diff-hunk { white-space: pre; color: var(--dsw-alias-state-business-primary, #4176e6); }
-.dshwe-diff-note { padding-top: 6px; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); }
+.dshwe-diff-note { padding-top: 6px; font-size: 11px; color: var(--dsw-alias-label-secondary, #9a9a9a); }
 /* ---- 编辑器 textarea ---- */
 .dshwe-editor {
   flex: 1; resize: none; border: 0; padding: 4px 12px 10px;
@@ -220,12 +220,12 @@
 
 /* ---- 设置页 ---- */
 .dshwe-set { display: flex; flex-direction: column; gap: 2px; padding: 8px 16px 14px; overflow: auto; flex: 1; }
-.dshwe-setsec { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dsw-alias-label-caption, #8a8a8a); padding: 10px 4px 6px; }
+.dshwe-setsec { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dsw-alias-label-secondary, #9a9a9a); padding: 10px 4px 6px; }
 .dshwe-setrow { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 12px; }
 .dshwe-setrow:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.06)); }
 .dshwe-setinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .dshwe-setlabel { font-size: 12.5px; color: var(--dsw-alias-label-primary, #e8e8e8); }
-.dshwe-setcap { font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); }
+.dshwe-setcap { font-size: 11px; color: var(--dsw-alias-label-secondary, #9a9a9a); }
 .dshwe-switch {
   flex: none; width: 34px; height: 20px; border-radius: 999px; padding: 0;
   border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.4));
@@ -248,7 +248,7 @@
 }
 .dshwe-setselect:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4176e6); outline-offset: -2px; border-color: transparent; }
 .dshwe-setfoot { display: flex; justify-content: flex-end; padding: 8px 4px 2px; }
-.dshwe-setnote { font-size: 11px; color: var(--dsw-alias-label-dimmed, #777); padding: 2px 10px 8px; }
+.dshwe-setnote { font-size: 11px; color: var(--dsw-alias-label-secondary, #9a9a9a); padding: 2px 10px 8px; }
 .dshwe-setpage { padding: 8px 8px 28px; max-width: 640px; }
 
 /* ---- Star 好评提示 ---- */
@@ -269,7 +269,7 @@
 
 /* ---- 平台文档预览头部动作(0.17:插入内容 / 编辑) ---- */
 .dshwe-docactions { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.dshwe-docactions-status { font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dshwe-docactions-status { font-size: 11px; color: var(--dsw-alias-label-secondary, #9a9a9a); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* ---- 编辑对话框(0.17:模态浮在视口中央;不参与树的 roving tabindex) ---- */
 .dshwe-modal-backdrop {
   position: fixed; inset: 0; z-index: 320;
@@ -302,14 +302,14 @@
 .dshwe-modal-note { padding: 14px 16px; display: flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary, #9a9a9a); font-size: 12.5px; }
 .dshwe-modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .dshwe-modal-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; flex: none; flex-wrap: wrap; border-top: 1px solid var(--dsw-alias-border-l3, rgba(128,128,128,.2)); }
-.dshwe-modal-meta { flex: 1; min-width: 0; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dshwe-modal-meta { flex: 1; min-width: 0; font-size: 11px; color: var(--dsw-alias-label-secondary, #9a9a9a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dshwe-prevbtn-on { color: var(--dsw-alias-state-business-primary, #4176e6); border-color: rgba(65,118,230,.55); }
 /* @引用 高亮是宿主职责(插件只贡献 lexicon):这里曾用 :global + !important 覆盖
    宿主的输入框/聊天文本颜色,跨插件泄漏且浅色下只有 3.2:1,已整段删除
    (design-system 主改 2)。 */
 /* ---- 内容搜索命中行(宿主 grep 结果):文件名 + :行号 + 命中片段 ---- */
 .dshwe-crow .dshwe-name { flex: 0 1 auto; max-width: 40%; font-weight: 600; }
-.dshwe-crow-line { flex: none; font-size: 11px; color: var(--dsw-alias-label-caption, #8a8a8a); font-variant-numeric: tabular-nums; }
+.dshwe-crow-line { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary, #9a9a9a); font-variant-numeric: tabular-nums; }
 .dshwe-crow-snippet { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dsw-alias-label-secondary, #9a9a9a); }
 .dshwe-mark { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #dd8629) 25%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 /* ---- 行右键菜单:复制路径 / 在文件管理器中显示 ---- */
@@ -333,7 +333,7 @@
 .dshwe-changes-deleted { color: var(--dsw-alias-state-error-primary, #e5484d); font-size: 12px; font-variant-numeric: tabular-nums; }
 .dshwe-changes-clear {
   flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 6px; color: var(--dsw-alias-label-caption, #8a8a8a); cursor: pointer;
+  border-radius: 6px; color: var(--dsw-alias-label-secondary, #9a9a9a); cursor: pointer;
   font-size: 14px; line-height: 1; opacity: .75;
 }
 .dshwe-changes-clear:hover {

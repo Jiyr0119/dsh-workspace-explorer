@@ -12,12 +12,17 @@ url: https://github.com/Jiyr0119/dsh-workspace-explorer
 name: Jiyr0119/dsh-workspace-explorer
 category: ui
 description:
-  en: Workspace file-tree panel for the DSH web UI: a native right-sidebar tab with name/content search and canonical @path references.
-  zh: 为 DSH Web UI 提供工作区文件树面板:原生右侧栏 tab、文件名/内容搜索与规范的 @路径 引用。
+  en: 'Workspace file tree in a native DSH right-sidebar tab: browse the current workspace tree, open a file in the platform preview, insert an @ reference by row button, drag, multi-select or context menu, and search names and contents with highlighted snippets plus a recent-files group. Reads go through the platform workspaceFiles channel; no network.'
+  zh: 'DSH 右侧栏原生标签里的工作区目录树：浏览当前工作区，点开平台原生预览，用行尾按钮、拖拽、多选或右键菜单插入 @ 引用，按名称与内容搜索并高亮片段，另有「最近打开」分组。目录读取走平台 workspaceFiles 通道；不联网。'
 
-# data/screenshots.json 条目(1-8 张,GitHub 托管)/ entry for data/screenshots.json
+# data/screenshots.json 条目(1-8 张,GitHub 托管;顺序与仓库根 screenshots.json 一致,
+# 前两张=市场图)/ entry for data/screenshots.json (same order as repo-root screenshots.json)
 # "https://github.com/Jiyr0119/dsh-workspace-explorer": [
 #   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/panel.png",
+#   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/search.png",
+#   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/changes.png",
+#   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/edit.png",
 #   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/tree.png",
-#   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/search.png"
+#   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/settings.png",
+#   "https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/live-panel-dsh-0.3.0-rc.3-v0.21.2.png"
 # ]

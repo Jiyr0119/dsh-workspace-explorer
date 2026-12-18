@@ -33,9 +33,10 @@ jobs:
         env:
           # 冒烟用 runner 自带的 Chrome,不下载 Playwright 浏览器
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-        run: |
-          rm -rf node_modules package-lock.json
-          npm install --legacy-peer-deps
+        # 可复现安装:保留仓库提交的 package-lock.json,用 `npm ci` 严格按锁文件
+        # 安装(不删锁、不忽略 peer 冲突)。peer 冲突已在 package.json 修掉
+        # (@testing-library/jest-dom 7 支持 vitest 4)。
+        run: npm ci
 
       - name: Run unit tests
         run: npm test
@@ -72,4 +73,5 @@ jobs:
         run: npm install --global npm@latest
 
       - name: Publish
-        run: npm publish --access public
+        # --provenance:发布 OIDC 可信构建来源证明(与 id-token: write 配套)。
+        run: npm publish --access public --provenance

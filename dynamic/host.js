@@ -1,3 +1,9 @@
+// DEPRECATED — legacy zero-build dynamic-paste Host half (0.2/0.3 era).
+// NOT a Host entry of the native package: the npm package no longer ships
+// `dynamic/` (`files` excludes it), and `main` is `lib/index.js` (the
+// `workspaceExplorer` Typert Remote service). Kept in git only for old
+// environments; do not paste it into new deployments.
+//
 // dsh-workspace-explorer — Host 半区 v2(顶部 Tab + 可配置)
 //
 // 新增 ws-tree.config RPC:客户端设置页可实时调整 噪声目录 / 最大条目 / 预览行数。

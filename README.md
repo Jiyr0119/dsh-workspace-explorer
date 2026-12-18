@@ -5,6 +5,7 @@
 **File Search** (the right sidebar tab label; the package keeps its original name).
 
 [![License](https://img.shields.io/github/license/Jiyr0119/dsh-workspace-explorer)](LICENSE)
+[![CI](https://github.com/Jiyr0119/dsh-workspace-explorer/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-workspace-explorer/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
@@ -15,44 +16,50 @@
   ⭐ If you find this useful, give it a Star — it makes the author's day &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-workspace-explorer">★ Give a Star</a>
 </p>
 
-> A workspace file explorer for the DeepSeek Harness Web UI: a **“File search” capsule button in the session header** (feature name + folder icon, beside the Session log button) opens the explorer as a **native right sidebar tab** — browse the current workspace's tree, search names and contents, and send canonical `@path` references to the model.
+> A workspace file browser for the DeepSeek Harness Web UI: **File Search** is a **native right sidebar tab** (open it from the right sidebar guide page, ⌘/Ctrl+Shift+E, or `/files`). Browse the current workspace tree, open a file in the platform's native preview, insert canonical `@path` references or file content by row button / drag / multi-select / context menu, search names and contents with highlighted snippets, revisit **Recent files**, and edit files with conflict detection and an inline diff. Reads go through the platform `workspaceFiles` channel; edits are written only when you press **Save**; the plugin makes no network calls.
 
 Inspired by the VS Code / Cursor project tree, filling the gap of a missing directory view in DSH after workspaces are added.
 
 ## 🖥 Demo
 
-![dsh-workspace-explorer demo](demo/preview.gif)
+![dsh-workspace-explorer demo](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/demo/preview.gif)
 
-*Demo GIF (recorded at v0.5.1). The UI has since moved onto the platform: preview is DSH's native document preview, editing is a modal with version-conflict detection and an inline diff.*
+*Demo GIF (recorded at v0.5.1, historical). The UI has since moved onto the platform: preview is DSH's native document preview, editing is a modal with version-conflict detection and an inline diff.*
+
+## Live panel
+
+![Live panel: the File search tab docked in DSH's right sidebar at v0.21.2](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/live-panel-dsh-0.3.0-rc.3-v0.21.2.png)
+
+*Real run — not a fixture: DSH **0.3.0-rc.3** Web captured in an isolated profile (1280×800, dark theme, Chinese UI). The right sidebar holds this plugin's v0.21.2 File search tab; the label on the shot names the package and version.*
 
 <details>
-<summary><b>Screenshots</b> · 截图</summary>
+<summary><b>Historical screenshots</b> · 历史截图</summary>
 
-*Files tab: the workspace tree docked in DSH's native right sidebar tab.*
+*Historical fixtures from earlier builds (Chinese UI): files tab — the workspace tree docked in DSH's native right sidebar tab.*
 
-![Files tab](assets/screenshots/panel.png)
-
-*ARIA tree with roving keyboard focus and the platform context menu.*
-
-![File tree with keyboard focus](assets/screenshots/tree.png)
+![Files tab](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/panel.png)
 
 *Search: file-name matches plus content hits with highlighted snippets and `:line` chips.*
 
-![Name and content search](assets/screenshots/search.png)
+![Name and content search](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/search.png)
 
 *“Changes this turn”: every file the current turn touched, with `+N −M`.*
 
-![Changes this turn group](assets/screenshots/changes.png)
+![Changes this turn group](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/changes.png)
 
 *The editor modal after saving: `+8 −1` and the unified diff.*
 
-![Editor modal with unified diff](assets/screenshots/edit.png)
+![Editor modal with unified diff](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/edit.png)
+
+*ARIA tree with roving keyboard focus and the platform context menu.*
+
+![File tree with keyboard focus](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/tree.png)
 
 *Settings: noise dirs, file sizes, reference format and width, persisted in the Profile.*
 
-![Settings tab](assets/screenshots/settings.png)
+![Settings tab](https://raw.githubusercontent.com/Jiyr0119/dsh-workspace-explorer/main/assets/screenshots/settings.png)
 
-*All screenshots are rendered from the real components with deterministic fixtures by [`tools/screenshot/`](tools/screenshot/) (`npm run screenshots`) — no hand-drawn mock-ups. The platform's own document preview is intentionally not mocked.*
+*Historical screenshots rendered from the real components with deterministic fixtures by [`tools/screenshot/`](tools/screenshot/) (`npm run screenshots`) — no hand-drawn mock-ups. The platform's own document preview is intentionally not mocked. The real DSH 0.3.0-rc.3 capture is the Live panel above; `screenshots.json` declares the display order.*
 
 </details>
 
@@ -101,11 +108,10 @@ dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 
 (or click the install button in the DSH market). After install, open the right sidebar and pick **“File Search”** on its guide page (or press ⌘/Ctrl+Shift+E, or type `/files`); restart or hard-refresh the web UI if needed. This is the zero-config, no-build path.
 
-**Way 2 · npm source package (manual paste)**
-`npm install @jiyr0119/dsh-workspace-explorer` — the package ships `dynamic/host.js` / `dynamic/client.js` for the manual paste flow below, with semver releases.
+**Way 2 · Legacy dynamic paste (deprecated, source-only)**
+The old *dynamic Cordis plugin* (`dynamic/host.js` + `dynamic/client.js`) is **deprecated** and is **no longer shipped in the npm package** (`files` excludes `dynamic/`). It is **not a Host entry** of this package: `main` is `lib/index.js` (the `workspaceExplorer` Typert Remote service), and the supported browser half is `lib/client.js`, both installed by Way 1. The legacy files remain in git only as a historical reference for old environments — do not use them for new installs; they rely on the old `harness.handle` / `host.call` bridge and are not covered by the current security hardening.
 
-**Way 3 · Dynamic plugin paste (zero-build fallback)**
-A *dynamic Cordis plugin*: no build step, no config changes — useful for quick experimentation or environments without the storefront.
+If you must reproduce an old zero-build setup, the files are still visible in the repository source:
 
 1. In the DSH web UI, have an agent run `cordis_define` (or use the dynamic plugin panel) with `idPrefix` `wsex`.
 2. Paste the whole [`dynamic/host.js`](./dynamic/host.js) into **Host code**.
@@ -117,7 +123,7 @@ A *dynamic Cordis plugin*: no build step, no config changes — useful for quick
 
 > ⚠️ **Common misconception**: a listing alone never auto-installs anything — users still click install. With Way 1 the full UI now appears after install (native bundle, v0.4.0+ verified with a clean `dsh plugin add` — no boot errors).
 
-See [`docs/install.md`](./docs/install.md) for details, and [`ROADMAP.md`](./ROADMAP.md) for where the plugin is going next (platform finish → host as a first-class Remote → compose with the built-ins).
+See [`docs/install.md`](./docs/install.md) for details, and [`ROADMAP.md`](./ROADMAP.md) for where the plugin is going next.
 
 ### Usage
 
@@ -146,34 +152,68 @@ dsh-workspace-explorer/
 │       └── pages.yml     # Deploy demo/ to GitHub Pages (manual; preview hidden)
 ├── docs/
 │   ├── install.md        # Install guide
+│   ├── DETAIL.md         # Plugin Manager detail page (one image)
+│   ├── DETAIL.zh.md      # 中文详情页
+│   ├── preview.svg       # 640×300 detail preview
 │   ├── native-package.md # 0.14 spike evidence + Remote architecture
 │   └── publish.md        # Publishing workflow (GitHub + npm)
 ├── src/
 │   ├── index.ts          # Native host half: Config + workspaceExplorer Remote service
-│   ├── host/             # Remote methods (write / contentSearch) + ripgrep search
+│   ├── host/
+│   │   ├── remote.ts     # write / contentSearch / changesSummary Remote methods + path guards
+│   │   └── search.ts     # bounded, cancellable ripgrep content search
 │   └── client/
-│       └── index.tsx     # Native client half: popup + tree + icons + drag & drop
-├── dynamic/
-│   ├── host.js           # Dynamic paste host half: fs listing + ws-tree.* RPC
-│   └── client.js         # Dynamic paste client half: popup + tree + icons
-└── lib/                  # Built artifacts (lib/index.js + lib/client.js)
+│       ├── index.tsx     # Native client half: tab + tree + search + drag & drop + settings
+│       ├── editor.tsx    # Editing modal with conflict detection + inline diff
+│       ├── platform.ts   # Platform Remote faces (workspaceFiles / workspaceExplorer)
+│       ├── changes.ts    # “Changes this turn” rows
+│       ├── recent.ts     # Per-session Recent files (MRU)
+│       ├── panel-state.ts# Per-session root / expanded / search / tab snapshot
+│       ├── slots.ts      # Crash-safe slot registration
+│       └── panel.module.css
+├── assets/screenshots/   # Real component screenshots (rendered by tools/screenshot/)
+├── screenshots.json      # Marketplace display order (relative paths, first two = market images)
+├── tools/
+│   ├── screenshot/       # Deterministic screenshot harness (real built lib/client.js)
+│   ├── smoke/            # Real-Chrome smoke gate
+│   └── repro/            # Byte-for-byte reproducible build check
+├── test/                 # Vitest node + jsdom suites
+├── dynamic/              # DEPRECATED legacy paste halves (not shipped; not Host entry)
+├── index.js              # DEPRECATED legacy helper (not loaded by main; not shipped)
+└── lib/                  # Built artifacts (lib/index.js + lib/client.js + lib/types)
 ```
 
 ## Implementation Notes
 
 | Capability | Mechanism |
 |---|---|
-| Directory listing | Host `fs.resolve` / `fs.listDir` |
-| Host→Client RPC | `harness.handle('ws-tree.list' / 'ws-tree.peek')` ↔ `host.call(...)` |
-| Popup | `shell.overlay` slot (`useWorkspaces` / `useSessions`), position measured between session header & composer |
+| Directory listing, paged reads, name search, live refresh | Platform `ctx.remote.workspaceFiles` (Session-scoped, sandbox-aware) |
+| Save + content search | This plugin's `ctx.remote.workspaceExplorer` Remote namespace (`write` / `contentSearch` / `changesSummary`) |
+| Panel shell | Native right-sidebar tab (`sidebarRight.openTab`); older DSH falls back to `shell.overlay` |
 | Header entry (opt-in) | `conversation.session.header.utilities` slot, off by default (`headerEntry` setting) |
+| Row actions | Shared platform `file` / `directory` context menus + row-end insert button / drag / multi-select |
+| Preview | Platform native document preview via `sidebarRight.openResource` |
+| “Changes this turn” | Platform `workspace/changes` events + `workspaceExplorer.changesSummary` |
 | Composer write | `conversation.input.dock` → `inputActions.setDraft` |
 | Drag & drop | HTML5 DnD; native caret insert in the textarea, append elsewhere |
-| Theming | `--dsw-alias-*` CSS variables (light/dark) |
+| Settings | Host `Config` (`.volatile()` schema) + DSH settings domain `configForms`; memory fallback |
+| Theming | `--dsw-alias-*` CSS variables (light/dark); AA contrast for informational text |
+
+## Security notes
+
+The Remote surface is designed for **owner** callers (the local user / a paired owner device). The platform Gateway still owns peer identity, authorization, and cancellation; this plugin validates everything else itself:
+
+- **Write roots** — only registered workspaces, the deployment workspace root, and the cwd of the `sessionId` named on the wire. The requested root must lexically fall under one of those roots **and** both the allowed root and the requested root are resolved with `realpath`; containment is anchored to the allowed root's real path.
+- **Write targets** — `rel` is split on `/` only; `..`, `.`, empty segments and any `\` are rejected. `.git` segments are refused (case-insensitive, nested, and trailing-dot/space aliases), including a root that points into `.git`. Symlink targets are refused, and **immediately before the atomic replace** the parent directory and target are re-checked by `realpath` / `lstat` so a parent swapped for an outside symlink is rejected. Content is capped at 8 MiB, supports `expectedSize` / `expectedVersion` conflict detection, and is replaced atomically.
+- **Content search** — the same real-root containment; packaged ripgrep runs with `--no-config`, fixed strings, caller caps that can only tighten server bounds, a 15 s timeout and an output cap.
+- **`sessionId` is wire-supplied.** The platform `RemoteInvocation` exposes only the connection-level `peer` and `principal` — there is no requester chat-Session identity to bind to (a peer is per authenticated browser/paired device, and one peer can view multiple Sessions; the platform's own `workspaceFiles` also receives `sessionId` on the wire). Non-owner callers that pass a `sessionId` are rejected (`workspace-explorer/session-not-bound`); owner callers can still name a Session, which is acceptable under the owner-only boundary. If DSH ever exposes non-owner remote access to this plugin, add a platform-provided session binding before relying on `sessionId`.
+- **Legacy entry points** — `index.js` and `dynamic/*` are deprecated, not loaded by `main`, and not shipped in the npm package. `npm run repro` / `npm run smoke` gate reproducible bundles and the real browser UI; releases use `npm ci` (committed lockfile) and `--provenance`.
 
 ## Version
 
-Current version **v0.21.0**: the host half uses DSH's **zero-HTTP-route** shape (the panel is a native right sidebar tab, listing/reads/name search go through `ctx.remote.workspaceFiles`, live refresh uses `workspaceFiles.changes`, saving and content search are the plugin's own `ctx.remote.workspaceExplorer` Remote methods, row actions are contributed to DSH's shared `file` / `directory` context menus, and panel settings live in the DSH settings domain). v0.21.0 adds the unified display metadata (icon, en/zh locale metadata, one-image detail page), the **Recent files** group, recoverable directory-load errors and clearer empty/search states.
+Current version **v0.21.2**: the host half uses DSH's **zero-HTTP-route** shape (the panel is a native right sidebar tab, listing/reads/name search go through `ctx.remote.workspaceFiles`, live refresh uses `workspaceFiles.changes`, saving and content search are the plugin's own `ctx.remote.workspaceExplorer` Remote methods, row actions are contributed to DSH's shared `file` / `directory` context menus, and panel settings live in the DSH settings domain). v0.21.0 added the unified display metadata (icon, en/zh locale metadata, one-image detail page), the **Recent files** group, recoverable directory-load errors and clearer empty/search states. v0.21.1 made slot registration crash-safe. v0.21.2 hardens the write path (`.git` refusal, TOCTOU re-validation), ships `npm ci` + `--provenance` releases, drops the legacy `dynamic/` halves from the package, meets AA contrast for 11–12px informational text, and fills the tab/settings ARIA gaps.
+
+Release history is in [CHANGELOG.md](./CHANGELOG.md).
 See [CHANGELOG.md](./CHANGELOG.md) for release notes.
 
 ## Roadmap
@@ -214,6 +254,13 @@ Focused on the two lines that actually matter to the product: the **read path** 
 - [x] **Recent files** — per-session collapsible group above the tree (MRU, max 8) with keyboard navigation and a clear action
 - [x] **Recoverable load errors** — localized reason + inline retry per directory
 - [x] **Empty / search state polish** — empty-folder message, name-search progress, clear-search action, Escape-to-reset and accessible labels
+
+**Delivered ✅ — v0.21.2 (hardening + market)**
+
+- [x] **Write hardening** — `.git/**` writes refused (case/backslash/trailing-dot aliases), backslashes rejected, parent/target re-validated immediately before the atomic replace
+- [x] **Reproducible releases** — committed lockfile + `npm ci` in CI/publish, `--provenance`, peer conflict fixed by dependency declaration
+- [x] **Legacy cleanup** — `dynamic/` removed from `files`; `index.js` / `dynamic/*` marked deprecated (not Host entry)
+- [x] **A11y + market** — AA contrast for informational text, tab/settings ARIA, keyboard row insert, `screenshots.json`, refreshed README/awesome copy
 
 **Parked backlog** (do when real demand shows up)
 

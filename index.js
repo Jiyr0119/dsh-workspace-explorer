@@ -1,4 +1,10 @@
-// Host entry for composition mounting (`dsh plugin add` / cordis.yml rows).
+// DEPRECATED — legacy 0.2/0.3 host helper. NOT the Host entry, NOT loaded by
+// `main` (`lib/index.js` is), and NOT shipped in the npm package (`files`
+// excludes this file). Kept only for historical reference; do not mount or
+// paste it. The supported Host half is `src/index.ts` → `lib/index.js`
+// (`workspaceExplorer` Typert Remote service).
+//
+// Old note: Host entry for composition mounting (`dsh plugin add` / cordis.yml rows).
 //
 // IMPORTANT — honest status: the fully interactive UI needs the dynamic-plugin
 // bridge (`harness.handle` / `host.call`), which the runner only injects into

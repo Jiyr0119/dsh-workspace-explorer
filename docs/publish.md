@@ -74,6 +74,8 @@ git push origin v0.1.0
 
 ## 3. 之后怎么迭代 Subsequent iterations
 
+> 发布 workflow(`.github/workflows/publish.yml`)现在用已提交的 `package-lock.json` 执行 `npm ci`,并以 `npm publish --access public --provenance` 发布(GitHub OIDC 可信发布)。改动依赖后请用 `npm install` 更新并提交锁文件;不要删锁文件或加 `--legacy-peer-deps`,peer 冲突靠修 `package.json` 解决。CI(`ci.yml`)同样使用 `npm ci`。
+
 ```bash
 # 每次发布前:验证(见 §0.5)→ bump 版本 → 构建 → 发布
 npm version patch -m "chore: v0.3.x"     # 或手动改 package.json 的 version

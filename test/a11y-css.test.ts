@@ -88,3 +88,36 @@ describe('narrow viewport and touch targets', () => {
     expect(bodies('dshwe-changes-clear').join('\n')).toMatch(/height:\s*24px/)
   })
 })
+
+/**
+ * AA 1.4.3:11–12px 的信息性文本在浅色主题下必须达到 4.5:1。
+ *
+ * 平台 token `--dsw-alias-label-secondary` 浅色为 #61666b(约 5.8:1),而
+ * `label-caption` / `label-tertiary` / `label-dimmed` 约 3.7:1。这里把本仓
+ * 所有信息性文本的选择器钉在 `label-secondary`;`label-dimmed` 只允许留给
+ * 纯装饰图标(chevron / empty 图标)。
+ */
+describe('AA contrast for informational text', () => {
+  const INFORMATIONAL = [
+    'dshwe-filter', 'dshwe-hintline', 'dshwe-row-menu', 'dshwe-size', 'dshwe-note',
+    'dshwe-diff-mark', 'dshwe-diff-note', 'dshwe-setsec', 'dshwe-setcap', 'dshwe-setnote',
+    'dshwe-docactions-status', 'dshwe-modal-meta', 'dshwe-crow-line', 'dshwe-changes-clear',
+    'dshwe-modal-note', 'dshwe-crow-snippet', 'dshwe-empty', 'dshwe-prevbtn', 'dshwe-act',
+  ]
+
+  it('uses label-secondary for all informational 11–12px text', () => {
+    expect(CSS_CODE).not.toContain('--dsw-alias-label-caption')
+    expect(CSS_CODE).not.toContain('--dsw-alias-label-tertiary')
+    for (const name of INFORMATIONAL) {
+      const text = bodies(name).join('\n')
+      expect(text, name).not.toMatch(/--dsw-alias-label-(?:caption|tertiary|dimmed)/)
+      expect(text, name).toMatch(/--dsw-alias-label-secondary/)
+    }
+  })
+
+  it('keeps label-dimmed only on decorative icons (chevron / empty glyph)', () => {
+    const dimmed = [...CSS_CODE.matchAll(/\.([\w-]+)[^{}]*\{[^{}]*--dsw-alias-label-dimmed[^{}]*\}/g)]
+      .map((match) => match[1])
+    expect(new Set(dimmed)).toEqual(new Set(['dshwe-chev', 'dshwe-empty-ico']))
+  })
+})

@@ -1,3 +1,8 @@
+// DEPRECATED — legacy zero-build dynamic-paste Client half (0.2/0.3 era).
+// NOT a Host entry and NOT the package's browser entry: the native bundle is `lib/client.js`
+// (declared by `dsh.client`), and the npm package no longer ships `dynamic/`.
+// Kept in git only for old environments; do not paste it into new deployments.
+//
 // dsh-workspace-explorer — Client 半区 v2(顶部 Tab + 设置页)
 //
 // 交互对标 dsh-better-sidebar:面板顶部 Tab 栏(文件/设置)切换页面;

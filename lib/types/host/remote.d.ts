@@ -48,6 +48,16 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         'workspace-explorer/changes-unavailable': {
             readonly seq?: number;
         };
+        /**
+         * 非 owner 调用方携带 wire `sessionId` 访问会话作用域能力。
+         *
+         * 平台 `RemoteInvocation` 只暴露连接级 Peer 与 `principal`,不暴露调用方
+         * 当前聊天 Session;因此非 owner 调用方无法被服务端绑定到其声称的会话,
+         * 一律拒绝而不是信任入参(M12)。
+         */
+        'workspace-explorer/session-not-bound': {
+            readonly sessionId?: string;
+        };
     }
 }
 /** 写入请求(客户端 → Host)。 */
@@ -156,6 +166,13 @@ export interface SessionsLike {
 export interface WriteHooks {
     /** 允许的根目录;`null` 表示宿主没有任何可信根目录 → 默认拒绝。 */
     roots: readonly string[] | null;
+    /**
+     * 测试接缝:在首次校验 / 冲突检测之后、原子写入之前的最终复核之前调用。
+     *
+     * 只有单元测试会传入它来把「父目录被换成符号链接」的竞态固定在这个窗口;
+     * 它不是 Remote wire 字段,也不会从请求里读取。
+     */
+    beforeWrite?: (abs: string) => void | Promise<void>;
 }
 /** 把路径折叠成可与白名单比较的绝对路径(折叠 `..`/`.`/重复分隔符)。 */
 export declare function resolveRootPath(root: string): string | null;
@@ -234,6 +251,33 @@ export declare function staysInsideRealRoot(realRoot: string, targetAbs: string)
 /** 拒绝符号链接目标(realpath 已解析,这里防「检查后被替换成链接」的竞态)。 */
 export declare function isSymlinkTarget(targetAbs: string): Promise<boolean>;
 /**
+ * 绝对或相对路径是否含任一 `.git` 等价段(同时按 `/` 与 `\` 切分)。
+ * @param path - 已解析或待解析的路径字符串。
+ * @returns 命中 `.git` 段时为 true。
+ */
+export declare function hasGitSegment(path: string): boolean;
+/** 最终写入前对父目录与目标的复核结果。 */
+export type WriteTargetCheck = 'ok' | 'parent-escapes' | 'symlink-target' | 'protected-path';
+/**
+ * 原子写前的再复核:父目录的 realpath 与目标都必须仍落在允许根的真实路径内。
+ *
+ * 首次 `staysInsideRealRoot` / `isSymlinkTarget` 与 `writeFileAtomic` 之间存在
+ * 一个可被并发替换父目录的窗口;在真正落盘前立刻重查:
+ * - 目标当前是符号链接 → `symlink-target`(拒绝写穿 / 拒绝替换链接);
+ * - 父目录(或尚不存在的父目录的最近已存在祖先)realpath 越界 → `parent-escapes`;
+ * - 目标已存在时其 realpath 也必须仍在根内;
+ * - 解析后的真实目标含 `.git` 段(例如工作区里 `alias -> .git` 的符号链接)
+ *   → `protected-path`,堵住绕过词法 `.git` 检查的路径。
+ *
+ * 注意:Node 的 `fs` 没有 `openat`/目录 fd 绑定路径的便携 API,最终复核之后到
+ * `writeFileAtomic` 的 `rename` 之间仍是理论上的极窄窗口;这层复核把「检查→写入」
+ * 从一次校验收紧到紧邻落盘前的再校验,并把可稳定复现的替换窗口关掉。
+ *
+ * @param realRoot - 允许根的真实路径(锚点)。
+ * @param targetAbs - 待写入的绝对路径。
+ */
+export declare function checkWriteTarget(realRoot: string, targetAbs: string): Promise<WriteTargetCheck>;
+/**
  * 把「根目录 + 相对路径」解析为绝对路径,并校验 rel 不含危险段。
  * @returns 绝对路径或错误码(与旧实现一致)。
  */
@@ -309,6 +353,20 @@ export declare class WorkspaceExplorerService extends TypertRemoteService {
      * @returns 允许的根目录;一个都取不到时返回 `null`(默认拒绝写入)。
      */
     private explorerRoots;
+    /**
+     * 非 owner 调用方不得用 wire `sessionId` 扩大根白名单或读取会话摘要。
+     *
+     * 平台 `RemoteInvocation`(见 `@deepseek-ai/dsh-typert-protocol`)只给出连接级
+     * `peer` 与 `principal`,没有「调用方当前聊天 Session」字段;`peer` 按已认证的
+     * 浏览器/配对设备建立,同一个 Peer 可以浏览多个 Session。因此服务端无法把
+     * wire `sessionId` 与调用方绑定:owner 调用方以 owner 身份本来就可访问其全部
+     * Session(残余风险见 README「Security notes」);非 owner 调用方一律 fail-closed。
+     *
+     * @param invocation - 当前 Remote 调用(`this.ctx.invocation`);非 Remote 调用为 undefined。
+     * @param sessionId - 请求携带的 Session id。
+     * @throws RemoteError(`workspace-explorer/session-not-bound`) 非 owner 且携带了 sessionId。
+     */
+    private assertSessionCaller;
     /**
      * 保存一个工作区文本文件。
      * @param request - 根目录、相对路径、完整内容与可选的冲突检测字段。

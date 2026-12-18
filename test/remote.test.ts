@@ -554,3 +554,76 @@ describe('changesSummary (workspace/changes summaries)', () => {
     expect(remoteMethods(service).map((marker) => marker.method)).toContain('changesSummary')
   })
 })
+
+/**
+ * M12:平台 `RemoteInvocation` 只有连接级 Peer 与 principal,没有调用方聊天
+ * Session 身份;因此非 owner 调用方不能借 wire `sessionId` 扩大根白名单或读
+ * 别的会话摘要。owner / 宿主内受信调用保持原有行为(残余:owner 可传任意
+ * 已知 Session id,见 README Security notes)。
+ */
+describe('M12 · sessionId is not trusted for non-owner callers', () => {
+  const signal = new AbortController().signal
+
+  /** 构造带指定 `ctx.invocation` 的 Service(字段形状只取本服务读取的子集)。 */
+  function serviceForPrincipal(principal: Record<string, unknown>, services: Record<string, unknown> = {}): WorkspaceExplorerService {
+    const fake = fakeContext(services)
+    const invocation = {
+      request: { namespace: EXPLORER_NAMESPACE, method: 'write', args: {} },
+      service: EXPLORER_NAMESPACE,
+      peer: { id: 'peer-1', principal, signal, interactions: 'answer' as const, ctx: fake.ctx },
+      signal,
+    }
+    ;(fake.ctx as Record<string, unknown>).invocation = invocation
+    return new WorkspaceExplorerService(fake.ctx as never)
+  }
+
+  it('rejects a non-owner write that carries a wire sessionId', async () => {
+    const root = await workspace()
+    try {
+      const service = serviceForPrincipal({ kind: 'guest' }, { sandboxPolicy: { workspaceRoot: root } })
+      await expect(service.write({ root, rel: 'a.txt', content: 'pwn', sessionId: 'other-session' }, signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/session-not-bound', details: { sessionId: 'other-session' } })
+      await expect(readFile(join(root, 'a.txt'), 'utf-8')).rejects.toThrow()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects non-owner contentSearch and changesSummary session scopes', async () => {
+    const root = await workspace()
+    try {
+      const services = {
+        sandboxPolicy: { workspaceRoot: root },
+        workspaceChanges: { summary: () => ({ turn: 1, files: [], total: 0, added: 0, deleted: 0 }) } satisfies WorkspaceChangesLike,
+      }
+      const service = serviceForPrincipal({ kind: 'guest' }, services)
+      await expect(service.contentSearch({ root, query: 'x', sessionId: 'other-session' }, signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/session-not-bound' })
+      await expect(service.changesSummary({ sessionId: 'other-session', seq: 1 }, signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/session-not-bound' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps owner and trusted in-process calls working with a sessionId', async () => {
+    const root = await workspace()
+    const sessionRoot = await workspace()
+    try {
+      const services = {
+        sandboxPolicy: { workspaceRoot: root },
+        sessions: { get: (id: string) => (id === 's1' ? { header: { cwd: sessionRoot } } : undefined) },
+      }
+      const asOwner = serviceForPrincipal({ kind: 'owner' }, services)
+      await expect(asOwner.write({ root: sessionRoot, rel: 'a.txt', content: 'ok', sessionId: 's1' }, signal))
+        .resolves.toMatchObject({ size: 2 })
+      // 没有 invocation(宿主内受信调用/单测直调)时保持原行为
+      const { service } = serviceWith(services)
+      await expect(service.write({ root: sessionRoot, rel: 'b.txt', content: 'ok', sessionId: 's1' }, signal))
+        .resolves.toMatchObject({ size: 2 })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(sessionRoot, { recursive: true, force: true })
+    }
+  })
+})
