@@ -4,10 +4,13 @@
  * 「同一份源码 → 同一份产物」不是口号,得能验证:这个脚本在干净临时目录里
  * (与仓库完全不同的绝对路径)再构建一次,然后逐文件比对 `lib/` 的字节。
  *
- * 0.19.0 之前这里会失败:CSS module 的作用域名用 `[hash]_[local]`,hash 由
- * 「文件名 + 构建路径」派生,换个 checkout 目录类名就变;虚拟模块 id 里的绝对
- * 路径还会被写进产物注释。现在改成 `[content-hash]_[local]` + 仓库相对 id,
- * 于是产物与 checkout 位置无关(CI 与本地构建出的 npm 包字节一致)。
+ * 0.19.0 之前这里会失败:CSS module 作用域名用 `[hash]_[local]`,而交给
+ * lightningcss 的 filename 是带构建路径的绝对路径,换个 checkout 目录类名就变;
+ * 虚拟模块 id 里的绝对路径还会被写进产物注释。现在虚拟模块 id 与 lightningcss
+ * 的 filename 都用仓库相对路径,`[hash]_[local]` 因此只随仓库内文件路径变化,
+ * 与 checkout 位置无关(CI 与本地构建出的 npm 包字节一致)。0.21.3 从
+ * `[content-hash]_[local]` 改回 `[hash]_[local]`,是为了热更新时类名不随 CSS
+ * 内容变化(见 tsdown.config.ts);这个检查继续守住路径无关性。
  *
  * Usage: `npm run repro`
  */

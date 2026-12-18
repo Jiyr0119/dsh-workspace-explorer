@@ -24,8 +24,11 @@ npm run repro
 第一次是 CI 与本机构建出不同字节时发现的(`_8LSg3W_` vs `_54xtAa_`):同一份
 源码,同一份样式,发布的包却和本地跑的不是同一份产物。
 
-现在作用域名改用 `[content-hash]_[local]`(只由样式内容派生),虚拟模块 id
-改用仓库相对路径,于是产物与 checkout 位置无关。
+现在虚拟模块 id 与交给 lightningcss 的 filename 都改用仓库相对路径,于是
+`[hash]_[local]` 只随仓库内文件路径变化,产物与 checkout 位置无关。
+0.21.3 从 `[content-hash]_[local]` 改回 `[hash]_[local]`,是因为类名必须跨版本
+稳定(热更新时旧 DOM 不会重渲染,类名随 CSS 内容变化会导致整页无样式);这个
+检查继续守住「换 checkout 目录不改产物字节」。
 
 ## 局限
 

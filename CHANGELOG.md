@@ -1,5 +1,22 @@
 # Changelog
 
+## [v0.21.3] - 2026-12-18 — P0 热修:热更新后面板样式不再丢失 / hotfix: CSS survives hot reload
+
+### 修复 Fixed
+
+- **热更新后注入跳过导致整页无样式** — 样式注入代码此前只在 `document.querySelector('style[data-plugin-css=…]') === null` 时创建并追加 `<style>`;热更新后同 `tagId` 的旧标签仍在,新 JS 直接跳过注入,新类名没有对应规则 → 面板 h2 默认巨大、控件重叠、左侧被裁切。现在先按同 tagId 查找已有 `<style>`:存在就更新 `textContent`(内容相同不重复写),不存在才创建并 `appendChild`;`dataset.plugin` / `dataset.pluginCss` 保留 / **Injection now updates in place** — an existing `<style data-plugin-css=…>` is reused and its `textContent` replaced only when the CSS differs; a tag is created only when none exists.
+- **CSS Modules 类名改为跨版本稳定** — `dsh-css-modules-inline` 的 pattern 从 `[content-hash]_[local]` 改为 `[hash]_[local]`(与兄弟仓一致;类本身已有 `dshwe-` 前缀),同一 CSS 文件只改内容时类名不再变化(0.21.1 `xZ1KNq_dshwe-title` → 0.21.2 `GCKdeG_dshwe-title` → 0.21.3 起固定为按仓库相对路径派生的 `WKhQka_dshwe-title`),热更新时旧 DOM 的类名继续能命中规则。交予 lightningcss 的 `filename` 本就是仓库相对路径,`npm run repro` 仍跨 checkout 路径逐字节一致 / **Class names are stable across versions** — the CSS Modules pattern is now `[hash]_[local]` (derived from the repo-relative file path), so changing CSS content no longer renames every class; the reproducible-build check stays green.
+- **可复现构建说明同步** — `tools/repro/check.mjs` 与 `tools/repro/README.md` 更新为当前「仓库相对路径 + `[hash]_[local]`」的事实,不再声称使用 `[content-hash]`。
+
+### 测试 Tests
+
+- 新增 `test/css-hotfix.test.ts`(8 例,先红后绿):在「页面已有旧 style 标签」的模拟文档里分别执行构建插件 `load()` 生成的代码与 `lib/client.js` 里的注入片段,断言旧 `textContent` 被替换为新 CSS、`<style>` 数量仍为 1、`dataset.plugin` / `dataset.pluginCss` 保留、内容相同时不重复写;另对同一 CSS 文件名改内容前后各做一次 lightningcss transform,断言类名不变且与构建产物 `client.js` 的 class map 一致,并静态断言 pattern 为 `[hash]_[local]` 且不含 `content-hash`。修复前 6 例失败(2 例创建分支通过)。
+
+### 验证 Verification
+
+- `npm test`:419 例 / 34 个文件全绿(0.21.2 为 411 例 / 33 个文件;新增 8 例)。
+- `npm run typecheck`、`npm run build`、`npm run repro`(16 个 `lib/` 文件跨 checkout 路径逐字节一致、无绝对路径泄漏)、`npm run smoke`(真 Chrome 11/11)全绿;`lib/` 已重建(面板类名 `WKhQka_dshwe-*`,注入块为「存在即更新」)。
+
 ## [v0.21.2] - 2026-12-18 — 写入硬化、可复现发布与 AA 收口 / write hardening, reproducible releases, AA polish
 
 ### 安全 Security

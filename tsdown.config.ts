@@ -139,9 +139,12 @@ const client: UserConfig = {
         const { code, exports: cssExports } = transform({
           filename: projectPath,
           code: source,
-          // `[hash]` 由文件名+路径派生 → 换个 checkout 目录类名就变,产物不可复现;
-          // `[content-hash]` 只由样式内容派生,并仍然为第三方样式留出作用域隔离。
-          cssModules: { pattern: '[content-hash]_[local]' },
+          // 类名必须跨版本稳定:热更新时旧 DOM(已渲染的 `dshwe-*` 类)不会重渲染,
+          // 若用 `[content-hash]` 让类名随 CSS 内容变化,新 JS 的类名在旧 style 标签里
+          // 找不到规则 → 整页无样式(0.21.1→0.21.2 对比度 token 改动即必现)。
+          // `[hash]` 只由上面的仓库相对 `projectPath` 派生:改内容不改类名,换 checkout
+          // 目录也不改(可复现);类本身已有 `dshwe-` 前缀,无需内容哈希做隔离。
+          cssModules: { pattern: '[hash]_[local]' },
           minify: true,
         })
         // 排序后的键让产物可复现:lightningcss 的 exports 遍历顺序不稳定,
@@ -153,12 +156,19 @@ const client: UserConfig = {
         return [
           `const css = ${JSON.stringify(code.toString())};`,
           `const tagId = ${JSON.stringify(tagId)};`,
-          `if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(tagId) + ']') === null) {`,
-          `  const tag = document.createElement('style');`,
-          `  tag.dataset.plugin = ${JSON.stringify(ID)};`,
-          '  tag.dataset.pluginCss = tagId;',
-          '  tag.textContent = css;',
-          '  document.head.appendChild(tag);',
+          `if (typeof document !== 'undefined') {`,
+          `  const existing = document.querySelector('style[data-plugin-css=' + JSON.stringify(tagId) + ']');`,
+          `  if (existing !== null) {`,
+          // 热更新:旧 style 标签还在,但 CSS 内容可能已变。更新其内容而不是跳过注入,
+          // 否则旧标签里的旧规则/旧类名会让整个面板失去样式。内容相同则不写,避免无谓重排。
+          `    if (existing.textContent !== css) existing.textContent = css;`,
+          `  } else {`,
+          `    const tag = document.createElement('style');`,
+          `    tag.dataset.plugin = ${JSON.stringify(ID)};`,
+          '    tag.dataset.pluginCss = tagId;',
+          '    tag.textContent = css;',
+          '    document.head.appendChild(tag);',
+          '  }',
           '}',
           `export default ${JSON.stringify(classMap)};`,
         ].join('\n')

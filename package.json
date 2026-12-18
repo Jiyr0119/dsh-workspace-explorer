@@ -1,6 +1,6 @@
 {
   "name": "@jiyr0119/dsh-workspace-explorer",
-  "version": "0.21.2",
+  "version": "0.21.3",
   "description": "DeepSeek Harness 工作区文件检索（原生右侧栏标签）：目录树浏览、点击平台原生预览、用行尾按钮/拖拽/右键菜单插入 @ 引用或文件内容、按名称与内容搜索、最近打开分组与带冲突检测的编辑。读取走平台 workspaceFiles；不联网。 | Native DSH right-sidebar File Search tab: workspace tree, platform-native preview, @ reference or content insert, name/content search, recent files and conflict-checked editing. Reads via workspaceFiles; no network.",
   "license": "MIT",
   "type": "module",
