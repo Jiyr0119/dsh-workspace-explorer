@@ -2,15 +2,17 @@
 
 **[English](README.md)** | [中文](README.zh.md)
 
-**File Search** (the right sidebar tab label; the package keeps its original name).
-
+<!-- badges:start -->
 [![License](https://img.shields.io/github/license/Jiyr0119/dsh-workspace-explorer)](LICENSE)
 [![CI](https://github.com/Jiyr0119/dsh-workspace-explorer/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-workspace-explorer/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
+![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
-[![GitHub stars](https://img.shields.io/github/stars/Jiyr0119/dsh-workspace-explorer)](https://github.com/Jiyr0119/dsh-workspace-explorer/stargazers)
-[![Last commit](https://img.shields.io/github/last-commit/Jiyr0119/dsh-workspace-explorer)](https://github.com/Jiyr0119/dsh-workspace-explorer)
+<!-- badges:end -->
+
+**File Search** (the right sidebar tab label; the package keeps its original name).
+
 
 <p align="center">
   ⭐ If you find this useful, give it a Star — it makes the author's day &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-workspace-explorer">★ Give a Star</a>
