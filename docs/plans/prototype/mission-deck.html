@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>任务舱 · Mission Deck 原型</title>
+<style>
+  :root{
+    --bg:#0f1115; --bg-soft:#14171d; --rail:#121419; --panel:#171a21; --panel-2:#1b1f27;
+    --line:rgba(255,255,255,.075); --line-strong:rgba(255,255,255,.13);
+    --text:#e8eaf0; --muted:#98a1b2; --faint:#6b7383;
+    --accent:#5b9dff; --accent-soft:rgba(91,157,255,.12);
+    --green:#3ecf8e; --green-soft:rgba(62,207,142,.12);
+    --amber:#e6b450; --amber-soft:rgba(230,180,80,.12);
+    --red:#f16d6d; --red-soft:rgba(241,109,109,.12);
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.55 var(--sans); -webkit-font-smoothing:antialiased;
+    overflow:hidden;
+  }
+  .app{
+    height:100vh; display:grid;
+    grid-template-columns:236px minmax(0,1fr) 0;
+    grid-template-rows:minmax(0,1fr);
+    transition:grid-template-columns .28s cubic-bezier(.2,.8,.2,1);
+  }
+  .app.panel{grid-template-columns:236px minmax(0,1fr) 424px}
+
+  /* ── 左栏 ───────────────────────────────────────────── */
+  .rail{
+    background:var(--rail); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; min-height:0;
+  }
+  .rail-top{padding:16px 14px 10px; display:flex; align-items:center; gap:9px}
+  .mark{
+    width:26px;height:26px;border-radius:8px;flex:none;
+    background:linear-gradient(145deg,#5b9dff,#7d6bff);
+    display:grid;place-items:center;font-weight:700;font-size:13px;color:#fff;
+  }
+  .ws{font-size:13px;font-weight:600;letter-spacing:.1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ws small{display:block;font-weight:400;font-size:11px;color:var(--faint)}
+  .nav{padding:6px 8px;display:flex;flex-direction:column;gap:1px}
+  .nav-item{
+    display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:8px;
+    color:var(--muted);font-size:13px;cursor:default;
+  }
+  .nav-item:hover{background:rgba(255,255,255,.045);color:var(--text)}
+  .nav-item.on{background:rgba(255,255,255,.06);color:var(--text)}
+  .nav-item .ic{width:14px;text-align:center;opacity:.8;font-size:12px}
+  .nav-label{padding:14px 17px 7px;font-size:11px;letter-spacing:.08em;color:var(--faint);text-transform:uppercase}
+  .sess{padding:0 8px;overflow:auto;flex:1;min-height:0}
+  .sess-row{padding:9px 10px;border-radius:8px;cursor:default;color:var(--muted);font-size:12.5px}
+  .sess-row:hover{background:rgba(255,255,255,.04)}
+  .sess-row.on{background:rgba(91,157,255,.1);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+  .sess-row b{display:block;font-weight:500;color:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sess-row span{font-size:11px;color:var(--faint)}
+
+  /* ── 中栏 ───────────────────────────────────────────── */
+  .chat{display:flex;flex-direction:column;min-width:0;background:var(--bg)}
+  .topbar{
+    height:50px;flex:none;display:flex;align-items:center;gap:10px;
+    padding:0 16px;border-bottom:1px solid var(--line);background:rgba(15,17,21,.72);
+    backdrop-filter:blur(8px);
+  }
+  .topbar h1{font-size:13.5px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chip{
+    font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;
+    padding:2px 8px;background:var(--bg-soft);white-space:nowrap;
+  }
+  .spacer{flex:1}
+  .seg{display:flex;background:var(--bg-soft);border:1px solid var(--line);border-radius:9px;padding:2px}
+  .seg button{
+    appearance:none;border:0;background:transparent;color:var(--muted);font:12px var(--sans);
+    padding:5px 10px;border-radius:7px;cursor:pointer;
+  }
+  .seg button.on{background:rgba(255,255,255,.09);color:var(--text)}
+  .transcript{flex:1;overflow:auto;padding:22px 0 10px;min-height:0}
+  .turn{max-width:780px;margin:0 auto;padding:0 24px;display:flex;gap:11px}
+  .turn + .turn{margin-top:20px}
+  .avatar{
+    width:26px;height:26px;border-radius:8px;flex:none;display:grid;place-items:center;
+    font-size:10.5px;font-weight:600;color:#fff;margin-top:1px;
+  }
+  .avatar.you{background:#3a3f4b}
+  .avatar.ds{background:linear-gradient(145deg,#4b8ef0,#6f5bf0)}
+  .who{font-size:11.5px;color:var(--faint);margin-bottom:3px}
+  .bubble{font-size:13.5px;color:var(--text)}
+  .bubble .muted{color:var(--muted)}
+  .toolcall{
+    max-width:780px;margin:10px auto 0;padding:0 24px;
+    font:11.5px var(--mono);color:var(--faint);
+  }
+  .toolcall code{background:var(--bg-soft);border:1px solid var(--line);padding:3px 7px;border-radius:6px;color:#a9b4c7}
+
+  /* ── 任务卡 ─────────────────────────────────────────── */
+  .card-slot{max-width:780px;margin:14px auto 0;padding:0 24px}
+  .deck-card{
+    border:1px solid var(--line-strong);border-radius:14px;overflow:hidden;
+    background:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,0)) ,var(--panel);
+    box-shadow:0 10px 30px rgba(0,0,0,.28);
+  }
+  .dc-head{padding:13px 15px 11px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:10px}
+  .dc-title{font-size:13.5px;font-weight:600;line-height:1.35}
+  .dc-id{font:10.5px var(--mono);color:var(--faint);margin-top:2px}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;font-size:11px;border-radius:999px;
+    padding:3px 9px;border:1px solid var(--line-strong);color:var(--muted);white-space:nowrap;
+  }
+  .pill .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .pill.active{color:var(--accent);border-color:rgba(91,157,255,.35);background:var(--accent-soft)}
+  .pill.delivered{color:var(--green);border-color:rgba(62,207,142,.35);background:var(--green-soft)}
+  .pill.blocked{color:var(--amber);border-color:rgba(230,180,80,.35);background:var(--amber-soft)}
+  .dc-goal{margin:0;padding:11px 15px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:baseline}
+  .dc-goal .k{font-size:10.5px;color:var(--faint);letter-spacing:.08em;flex:none}
+  .dc-goal .v{font-size:13px;color:#d7dbe4;border-left:2px solid rgba(91,157,255,.45);padding-left:9px}
+  .sec{padding:11px 15px}
+  .sec + .sec{border-top:1px solid var(--line)}
+  .sec-h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .sec-h .t{font-size:11px;letter-spacing:.08em;color:var(--faint)}
+  .sec-h .n{font-size:10.5px;color:var(--faint);background:rgba(255,255,255,.05);border-radius:999px;padding:1px 6px}
+  .acc{display:flex;flex-direction:column;gap:2px}
+  .acc-row{
+    display:flex;align-items:center;gap:10px;padding:6px 7px;border-radius:8px;cursor:pointer;
+    user-select:none;
+  }
+  .acc-row:hover{background:rgba(255,255,255,.035)}
+  .box{
+    width:17px;height:17px;border-radius:5px;border:1.5px solid var(--line-strong);flex:none;
+    display:grid;place-items:center;transition:.15s;color:transparent;font-size:11px;
+  }
+  .acc-row.done .box{background:var(--green);border-color:var(--green);color:#08140f}
+  .acc-row .txt{flex:1;font-size:12.8px;color:#cfd5e0}
+  .acc-row.done .txt{color:var(--muted);text-decoration:line-through;text-decoration-color:rgba(255,255,255,.25)}
+  .ev-chip{
+    font:10.5px var(--mono);padding:2px 7px;border-radius:6px;white-space:nowrap;
+    border:1px solid var(--line);color:var(--faint);background:var(--bg-soft);
+  }
+  .ev-chip.ok{color:var(--green);border-color:rgba(62,207,142,.3);background:var(--green-soft)}
+  .ev-chip.self{color:var(--amber);border-color:rgba(230,180,80,.3);background:var(--amber-soft)}
+  .budget{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+  .b-item{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .b-item .lab{font-size:10.5px;color:var(--faint)}
+  .b-item .val{font-size:12.5px;color:#d7dbe4}
+  .bar{height:5px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden;width:100%;max-width:140px}
+  .bar > i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#5b9dff,#7d6bff)}
+  .evs{display:flex;flex-direction:column;gap:5px}
+  .ev{display:flex;align-items:center;gap:9px;padding:5px 7px;border-radius:7px;font-size:12px}
+  .ev:hover{background:rgba(255,255,255,.03)}
+  .kind{
+    font:10px var(--mono);padding:1.5px 6px;border-radius:5px;flex:none;min-width:44px;text-align:center;
+  }
+  .kind.test{color:var(--green);background:var(--green-soft);border:1px solid rgba(62,207,142,.28)}
+  .kind.file{color:var(--accent);background:var(--accent-soft);border:1px solid rgba(91,157,255,.28)}
+  .kind.note{color:var(--amber);background:var(--amber-soft);border:1px solid rgba(230,180,80,.28)}
+  .kind.commit{color:#c39bff;background:rgba(195,155,255,.1);border:1px solid rgba(195,155,255,.28)}
+  .ev .ref{font-family:var(--mono);font-size:11.3px;color:#c3cad7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+  .ev .meta{margin-left:auto;font-size:11px;color:var(--faint);white-space:nowrap}
+  .ev.stale{background:var(--amber-soft);box-shadow:inset 2px 0 0 var(--amber)}
+  .ev.stale .meta{color:var(--amber)}
+  .team{display:flex;flex-direction:column;gap:6px}
+  .member{display:flex;align-items:center;gap:9px;padding:4px 7px;border-radius:7px;font-size:12.3px}
+  .member:hover{background:rgba(255,255,255,.03)}
+  .pulse{width:7px;height:7px;border-radius:50%;flex:none;background:var(--faint)}
+  .pulse.run{background:var(--green);animation:pulse 1.6s infinite}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(62,207,142,.45)}50%{box-shadow:0 0 0 4px rgba(62,207,142,0)}}
+  .member .role{font-size:10.5px;color:var(--faint)}
+  .member .act{margin-left:auto;font-size:11px;color:var(--faint)}
+  .dc-foot{padding:10px 13px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(0,0,0,.14)}
+  .btn{
+    appearance:none;border:1px solid var(--line-strong);background:rgba(255,255,255,.045);color:#cfd5e0;
+    font:12px var(--sans);padding:5.5px 10px;border-radius:8px;cursor:pointer;transition:.15s;
+  }
+  .btn:hover{background:rgba(255,255,255,.09)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#08111f;font-weight:600}
+  .btn.primary:hover{filter:brightness(1.08)}
+  .dc-foot .note{margin-left:auto;font-size:10.5px;color:var(--faint)}
+
+  /* ── 右侧任务栏 ─────────────────────────────────────── */
+  .deck{
+    border-left:1px solid var(--line);background:var(--panel);min-width:0;overflow:hidden;
+    display:flex;flex-direction:column;opacity:0;transition:opacity .2s;
+  }
+  .app.panel .deck{opacity:1}
+  .deck-head{height:50px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line)}
+  .deck-head .t{font-size:12.5px;font-weight:600}
+  .deck-body{flex:1;overflow:auto;padding:12px;min-height:0}
+  .deck-body .deck-card{box-shadow:none}
+  .task-tabs{display:flex;gap:6px;padding:10px 12px 0;overflow-x:auto;scrollbar-width:none}
+  .task-tabs::-webkit-scrollbar{display:none}
+  .task-tab{
+    font-size:11.5px;color:var(--muted);border:1px solid var(--line);background:var(--bg-soft);
+    padding:4px 9px;border-radius:999px;cursor:pointer;white-space:nowrap;
+  }
+  .task-tab.on{color:var(--text);border-color:var(--line-strong);background:rgba(255,255,255,.08)}
+  .task-tab .s{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px}
+  .task-tab .s.active{background:var(--accent)} .task-tab .s.blocked{background:var(--amber)}
+  .task-tab .s.delivered{background:var(--green)}
+
+  /* ── 输入区 ─────────────────────────────────────────── */
+  .composer{padding:10px 24px 16px;flex:none}
+  .composer-in{
+    max-width:780px;margin:0 auto;border:1px solid var(--line-strong);border-radius:14px;
+    background:var(--panel);display:flex;align-items:center;gap:10px;padding:10px 12px;
+  }
+  .composer-in .ph{flex:1;color:var(--faint);font-size:13px}
+  .composer-in .slash{font:11px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+  .send{width:28px;height:28px;border-radius:8px;border:1px solid var(--line-strong);background:rgba(255,255,255,.05);display:grid;place-items:center;color:var(--muted)}
+
+  /* ── toast ──────────────────────────────────────────── */
+  .toast{
+    position:fixed;left:50%;bottom:26px;transform:translate(-50%,14px);
+    background:#242a35;border:1px solid var(--line-strong);color:#e8eaf0;
+    font-size:12.5px;padding:8px 14px;border-radius:10px;opacity:0;pointer-events:none;
+    transition:.22s;box-shadow:0 12px 30px rgba(0,0,0,.4);z-index:9;
+  }
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+
+  .proto-badge{
+    position:fixed;right:14px;bottom:12px;font-size:10.5px;color:var(--faint);
+    background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:999px;padding:3px 9px;z-index:9;
+  }
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:999px;border:2px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.18);background-clip:content-box}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+
+  <aside class="rail">
+    <div class="rail-top">
+      <div class="mark">◎</div>
+      <div class="ws">dsh-workspace-explorer<small>@jiyr0119 · v0.21.3</small></div>
+    </div>
+    <div class="nav">
+      <div class="nav-item"><span class="ic">◧</span>Chats</div>
+      <div class="nav-item"><span class="ic">▦</span>Plugins</div>
+      <div class="nav-item"><span class="ic">◔</span>Automation tasks</div>
+      <div class="nav-item"><span class="ic">◈</span>Context Insights</div>
+      <div class="nav-item"><span class="ic">⑂</span>Swarm</div>
+      <div class="nav-item on"><span class="ic">▤</span>任务 <span style="margin-left:auto;font-size:10px;color:var(--faint)">原型</span></div>
+      <div class="nav-item"><span class="ic">▣</span>Archived sessions</div>
+    </div>
+    <div class="nav-label">最近</div>
+    <div class="sess">
+      <div class="sess-row on"><b>把搜索延迟降到 200ms</b><span>进行中 · 11m 前</span></div>
+      <div class="sess-row"><b>权限重构：租户隔离</b><span>阻塞 · 2h 前</span></div>
+      <div class="sess-row"><b>发布 v0.22.0</b><span>已交付 · 昨天</span></div>
+      <div class="sess-row"><b>右侧栏文档预览修复</b><span>已交付 · 2 天前</span></div>
+    </div>
+  </aside>
+
+  <main class="chat">
+    <header class="topbar">
+      <h1>把 workspace-explorer 的搜索延迟降到 200ms 内</h1>
+      <span class="chip">deepseek-v4.1-flash</span>
+      <span class="spacer"></span>
+      <div class="seg" id="seg">
+        <button data-view="card" class="on">对话内卡片</button>
+        <button data-view="panel">右侧任务栏</button>
+      </div>
+    </header>
+
+    <div class="transcript" id="transcript">
+      <div class="turn">
+        <div class="avatar you">你</div>
+        <div>
+          <div class="who">你 · 15:32</div>
+          <div class="bubble">/deck 把 workspace-explorer 的搜索延迟降到 200ms 内，10k 文件的工作区也要能扛住</div>
+        </div>
+      </div>
+
+      <div class="turn">
+        <div class="avatar ds">DS</div>
+        <div>
+          <div class="who">DeepSeek · 15:32</div>
+          <div class="bubble">好，先冻结验收标准。之后我会用 subagent 跑基准、改索引，每交一次活记一条证据。</div>
+        </div>
+      </div>
+
+      <div class="toolcall"><code>mission_start(goal=&lt;用户原话&gt;, acceptance=[3 项])</code> → m-7f3a</div>
+
+      <div class="card-slot" id="cardSlot"></div>
+
+      <div class="turn" style="margin-top:16px">
+        <div class="avatar ds">DS</div>
+        <div>
+          <div class="who">DeepSeek · 15:43</div>
+          <div class="bubble"><span class="muted">现在跑基准：</span> @bench-runner 用 10k 文件造 3 组工作区，@doc-writer 同步补 README 的基准表。</div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="composer">
+      <div class="composer-in">
+        <span class="slash">/</span>
+        <span class="ph">输入消息，或 /deck 开任务、/deck status 看台账…</span>
+        <div class="send">↑</div>
+      </div>
+    </footer>
+  </main>
+
+  <aside class="deck" id="deck">
+    <div class="deck-head">
+      <span class="t">任务</span>
+      <span class="chip" style="font-size:10px">只读账本</span>
+      <span class="spacer"></span>
+      <span style="font-size:11px;color:var(--faint)">v0.3</span>
+    </div>
+    <div class="task-tabs" id="taskTabs"></div>
+    <div class="deck-body" id="panelBody"></div>
+  </aside>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="proto-badge">原型 · 假数据 · 不接后端</div>
+
+<script>
+(function(){
+  const $ = (s, r=document) => r.querySelector(s);
+
+  // ── 数据 ─────────────────────────────────────────────
+  const state = {
+    view: 'card',
+    active: 'm-7f3a',
+    tasks: [
+      {
+        id: 'm-7f3a',
+        title: '把搜索延迟降到 200ms 内',
+        status: 'active',
+        goal: '把 workspace-explorer 的搜索延迟降到 200ms 内，10k 文件的工作区也要能扛住',
+        acceptance: [
+          { id: 1, text: '10k 文件工作区 p95 < 200ms', ev: 'run_18', done: true },
+          { id: 2, text: '现有 47 个测试全绿', ev: 'run_19', done: true },
+          { id: 3, text: 'README 更新基准数据', ev: null, done: false }
+        ],
+        evidence: [
+          { kind: 'test', ref: 'node --test test/search.test.mjs', meta: '12 passed', tip: 'a1b2c3d', stale: false },
+          { kind: 'file', ref: 'src/search/index.ts', meta: '+182 −40', tip: '9f8e7d6', stale: false },
+          { kind: 'note', ref: '加了 LRU 缓存层', meta: '自述，无回执', self: true }
+        ],
+        budget: { ctx: 38, members: 2, maxMembers: 4, minutes: 11 },
+        team: [
+          { name: '@bench-runner', role: 'worker', act: '运行基准中', run: true },
+          { name: '@doc-writer', role: 'worker', act: '空闲', run: false }
+        ]
+      },
+      {
+        id: 'm-6c21',
+        title: '权限重构：租户隔离',
+        status: 'blocked',
+        goal: '把 workspaceFiles 的读取按租户隔离，越权读必须返回 403',
+        acceptance: [
+          { id: 1, text: '跨租户读取返回 403', ev: 'run_31', done: true },
+          { id: 2, text: '审计日志记录拒绝原因', ev: null, done: false },
+          { id: 3, text: '旧客户端兼容（无租户头）', ev: null, done: false }
+        ],
+        evidence: [
+          { kind: 'test', ref: 'node --test test/tenant.test.mjs', meta: '8 passed', tip: '77aa10e', stale: false },
+          { kind: 'commit', ref: 'refactor: tenant scoped read', meta: 'c4d9e21', tip: 'c4d9e21', stale: true }
+        ],
+        budget: { ctx: 61, members: 1, maxMembers: 4, minutes: 42 },
+        team: [ { name: '@architect', role: 'worker', act: '等你确认方案', run: false } ]
+      },
+      {
+        id: 'm-5b90',
+        title: '发布 v0.22.0',
+        status: 'delivered',
+        goal: '把 0.22.0 发布到市场，并更新 CHANGELOG 与 README 截图',
+        acceptance: [
+          { id: 1, text: 'npm 发布 0.22.0', ev: 'sha 5e2f1a0', done: true },
+          { id: 2, text: 'CHANGELOG 更新', ev: 'file', done: true },
+          { id: 3, text: '市场标题与截图生效', ev: 'screenshot', done: true }
+        ],
+        evidence: [
+          { kind: 'commit', ref: 'chore(release): 0.22.0', meta: '5e2f1a0', tip: '5e2f1a0', stale: false },
+          { kind: 'file', ref: 'CHANGELOG.md', meta: '+38 −0', tip: '5e2f1a0', stale: false },
+          { kind: 'test', ref: 'npm run verify', meta: '47 passed', tip: '5e2f1a0', stale: false }
+        ],
+        budget: { ctx: 22, members: 0, maxMembers: 2, minutes: 26 },
+        team: []
+      }
+    ]
+  };
+
+  const task = () => state.tasks.find(t => t.id === state.active);
+  const statusText = s => ({ active: '进行中', blocked: '阻塞', delivered: '已交付' }[s] || s);
+
+  // ── 卡片渲染 ─────────────────────────────────────────
+  function cardHTML(t, label){
+    const accDone = t.acceptance.filter(a => a.done).length;
+    const rows = t.acceptance.map(a => {
+      const chip = a.ev
+        ? `<span class="ev-chip ok">✓ ${a.ev}</span>`
+        : (a.done ? `<span class="ev-chip self">⚠ 自述</span>` : `<span class="ev-chip">无证据</span>`);
+      return `<div class="acc-row ${a.done ? 'done' : ''}" data-acc="${a.id}" title="点一下切换完成状态">
+        <span class="box">✓</span><span class="txt">${a.text}</span>${chip}
+      </div>`;
+    }).join('');
+
+    const evs = t.evidence.map(e => `
+      <div class="ev ${e.stale ? 'stale' : ''}">
+        <span class="kind ${e.kind}">${e.kind}</span>
+        <span class="ref">${e.ref}</span>
+        <span class="meta">${e.stale ? 'stale · ' : ''}${e.meta}${e.tip && e.tip !== e.meta ? ' · ' + e.tip : ''}</span>
+      </div>`).join('');
+
+    const team = t.team.length ? t.team.map(m => `
+      <div class="member">
+        <span class="pulse ${m.run ? 'run' : ''}"></span>
+        <span>${m.name}</span><span class="role">${m.role}</span>
+        <span class="act">${m.act}</span>
+      </div>`).join('') : `<div class="member" style="color:var(--faint)">无成员 · 单 agent 执行</div>`;
+
+    return `
+    <div class="deck-card" id="theCard">
+      <div class="dc-head">
+        <div style="flex:1;min-width:0">
+          <div class="dc-title">${t.title}</div>
+          <div class="dc-id">${t.id} · 目标冻结于 15:32</div>
+        </div>
+        <span class="pill ${t.status}"><span class="dot"></span>${statusText(t.status)}</span>
+      </div>
+
+      <div class="dc-goal"><span class="k">GOAL</span><span class="v">${t.goal}</span></div>
+
+      <div class="sec">
+        <div class="sec-h"><span class="t">验收</span><span class="n">${accDone}/${t.acceptance.length}</span></div>
+        <div class="acc">${rows}</div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-h"><span class="t">预算</span></div>
+        <div class="budget">
+          <div class="b-item"><span class="lab">上下文</span><span class="val">${t.budget.ctx}%</span>
+            <div class="bar"><i style="width:${t.budget.ctx}%"></i></div></div>
+          <div class="b-item"><span class="lab">成员</span><span class="val">${t.budget.members}/${t.budget.maxMembers}</span></div>
+          <div class="b-item"><span class="lab">用时</span><span class="val">${t.budget.minutes}m</span></div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-h"><span class="t">证据</span><span class="n">${t.evidence.length}</span>
+          <span style="font-size:10.5px;color:var(--faint)">实测 ${t.evidence.filter(e=>!e.self&&!e.stale).length} / 自述 ${t.evidence.filter(e=>e.self).length} / stale ${t.evidence.filter(e=>e.stale).length}</span>
+        </div>
+        <div class="evs">${evs}</div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-h"><span class="t">团队</span>
+          <span style="font-size:10.5px;color:var(--faint)">装了 swarm / tower 时只读展示</span></div>
+        <div class="team">${team}</div>
+      </div>
+
+      <div class="dc-foot" id="cardFoot">
+        <button class="btn primary" data-act="add">记一笔证据</button>
+        <button class="btn" data-act="stale">让证据过期</button>
+        <button class="btn" data-act="copy">复制 /deck status</button>
+        <span class="note">${label || 'v0.1 · 聊天内卡片'}</span>
+      </div>
+    </div>`;
+  }
+
+  function render(){
+    const t = task();
+    const slot = $('#cardSlot');
+    const panel = $('#panelBody');
+    slot.innerHTML = cardHTML(t, 'v0.1 · 聊天内卡片');
+    panel.innerHTML = cardHTML(t, 'v0.3 · 右侧任务栏');
+    // 只保留当前视图那一份交互
+    const target = state.view === 'card' ? slot : panel;
+    const other = state.view === 'card' ? panel : slot;
+    other.style.display = 'none';
+    slot.style.display = state.view === 'card' ? 'block' : 'none';
+    panel.style.display = state.view === 'panel' ? 'block' : 'none';
+
+    $('#taskTabs').innerHTML = state.tasks.map(x => `
+      <button class="task-tab ${x.id === state.active ? 'on' : ''}" data-task="${x.id}">
+        <span class="s ${x.status}"></span>${x.title}
+      </button>`).join('');
+
+    bindCard(target);
+    bindTabs();
+  }
+
+  function bindCard(root){
+    root.querySelectorAll('[data-acc]').forEach(el => {
+      el.onclick = () => {
+        const id = +el.dataset.acc;
+        const a = task().acceptance.find(x => x.id === id);
+        a.done = !a.done;
+        if (a.done && !a.ev) toast('已勾选，但没有回执——会显示为「自述」');
+        render();
+      };
+    });
+    const add = root.querySelector('[data-act="add"]');
+    if (add) add.onclick = () => {
+      const t = task();
+      const n = t.evidence.length + 1;
+      t.evidence.push({ kind: 'test', ref: `node --test test/search.test.mjs`, meta: `run_${20 + n}`, tip: 'b7e4c11', stale: false });
+      const third = t.acceptance.find(a => a.id === 3);
+      if (third) { third.done = true; third.ev = `run_2${n}`; }
+      if (t.acceptance.every(a => a.done && a.ev)) t.status = 'delivered';
+      toast('已记录一条受信证据（runId 可复现）');
+      render();
+    };
+    const st = root.querySelector('[data-act="stale"]');
+    if (st) st.onclick = () => {
+      const e = task().evidence.find(x => !x.self && !x.stale);
+      if (!e) return toast('没有可过期的实测证据了');
+      e.stale = true;
+      toast('HEAD 变了：这条证据已标 stale，不再计入验收');
+      render();
+    };
+    const cp = root.querySelector('[data-act="copy"]');
+    if (cp) cp.onclick = () => toast('已复制 /deck status（原型不写剪贴板）');
+  }
+
+  function bindTabs(){
+    document.querySelectorAll('[data-task]').forEach(el => {
+      el.onclick = () => { state.active = el.dataset.task; render(); };
+    });
+    document.querySelectorAll('#seg button').forEach(b => {
+      b.classList.toggle('on', b.dataset.view === state.view);
+      b.onclick = () => {
+        state.view = b.dataset.view;
+        $('#app').classList.toggle('panel', state.view === 'panel');
+        render();
+      };
+    });
+  }
+
+  let toastTimer;
+  function toast(msg){
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
+  }
+
+  // URL 参数方便截图：?view=panel&task=m-6c21
+  const q = new URLSearchParams(location.search);
+  if (q.get('view') === 'panel') { state.view = 'panel'; $('#app').classList.add('panel'); }
+  if (q.get('task')) state.active = q.get('task');
+
+  render();
+})();
+</script>
+</body>
+</html>

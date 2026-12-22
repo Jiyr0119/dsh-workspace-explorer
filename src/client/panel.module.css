@@ -227,13 +227,13 @@
 .dshwe-setlabel { font-size: 12.5px; color: var(--dsw-alias-label-primary, #e8e8e8); }
 .dshwe-setcap { font-size: 11px; color: var(--dsw-alias-label-secondary, #9a9a9a); }
 .dshwe-switch {
-  flex: none; width: 34px; height: 20px; border-radius: 999px; padding: 0;
+  flex: none; width: 34px; height: 24px; border-radius: 999px; padding: 0;
   border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.4));
   background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.18));
   position: relative; cursor: pointer; transition: background .15s ease, border-color .15s ease;
 }
 .dshwe-switch::after {
-  content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  content: ''; position: absolute; top: 5px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
   background: var(--dsw-alias-label-secondary, #9a9a9a);
   transition: transform .15s ease;
 }
