@@ -269,6 +269,18 @@ Remote 面按 **owner** 调用方(本机用户 / 已配对的 owner 设备)设�
 - Remote 命名空间所需的严格生成式 Typert descriptor(上游生成器只支持 DSH monorepo 布局)——见 [`docs/native-package.md`](./docs/native-package.md)
 - 接入 dsh-genie 固化安装;CI(lint + e2e + 自动发布)
 
+<!-- family:start -->
+## DSH 插件系列
+
+同一作者（@jiyr0119）的其余插件（GitHub · npm）：
+
+- [任务舱 · Mission Deck](https://github.com/Jiyr0119/dsh-mission-deck) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck) — 会话级任务卡：冻结验收、记录证据、stale 校验、关闭校验
+- [Git 审阅 · Git Review](https://github.com/Jiyr0119/dsh-git-review) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-git-review) — 右侧栏逐文件 diff、按 hunk 暂存提交
+- [本地服务控制台 · Service Console](https://github.com/Jiyr0119/dsh-service-console) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-service-console) — 发现本地端口与服务，安全查看/停止/重启
+- [写入前审阅闸门 · Write Gate](https://github.com/Jiyr0119/dsh-write-gate) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate) — write / edit / apply_patch 执行前人工放行或拒绝
+- [插件起步模板 · Plugin Starter](https://github.com/Jiyr0119/dsh-plugin-starter) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-plugin-starter) — 原生插件 Host/Client 脚手架与构建测试模板
+<!-- family:end -->
+
 ## License
 
 [MIT](./LICENSE)

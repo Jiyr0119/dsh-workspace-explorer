@@ -273,6 +273,18 @@ Focused on the two lines that actually matter to the product: the **read path** 
 - Strict generated Typert descriptors for the Remote namespace (the upstream generator only supports the DSH monorepo layout) — see [`docs/native-package.md`](./docs/native-package.md)
 - dsh-genie hardened install; CI (lint + e2e + automated release)
 
+<!-- family:start -->
+## More DSH plugins by @jiyr0119
+
+GitHub · npm:
+
+- [Mission Deck](https://github.com/Jiyr0119/dsh-mission-deck) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck) — session-level mission card: freeze acceptance, record evidence, stale checks, verified close
+- [Git Review](https://github.com/Jiyr0119/dsh-git-review) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-git-review) — right-sidebar per-file diff and hunk staging
+- [Service Console](https://github.com/Jiyr0119/dsh-service-console) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-service-console) — discover local services and ports, inspect/stop/restart safely
+- [Write Gate](https://github.com/Jiyr0119/dsh-write-gate) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate) — human approval before write/edit/apply_patch runs
+- [Plugin Starter](https://github.com/Jiyr0119/dsh-plugin-starter) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-plugin-starter) — native plugin Host/Client scaffold with build and test tooling
+<!-- family:end -->
+
 ## License
 
 [MIT](./LICENSE)
