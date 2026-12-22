@@ -23,27 +23,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        # 与 publish.yml 同一条可复现安装:严格按已提交的 package-lock.json 安装。
-        run: npm ci
+        # 与 publish.yml 同一条可复现安装:严格按已提交的 pnpm-lock.yaml 安装。
+        run: pnpm install --frozen-lockfile
 
       - name: Unit tests (vitest, jsdom)
-        run: npm test
+        run: pnpm test
 
       - name: Typecheck
-        run: npm run typecheck
+        run: pnpm typecheck
 
       - name: Build
-        run: npm run build
+        run: pnpm build
 
       - name: Reproducible build (different checkout path)
-        run: npm run repro
+        run: pnpm repro
 
       - name: Browser smoke (real Chrome)
-        run: npm run smoke
+        run: pnpm smoke

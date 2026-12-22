@@ -22,27 +22,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
         env:
           # 冒烟用 runner 自带的 Chrome,不下载 Playwright 浏览器
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-        # 可复现安装:保留仓库提交的 package-lock.json,用 `npm ci` 严格按锁文件
-        # 安装(不删锁、不忽略 peer 冲突)。peer 冲突已在 package.json 修掉
-        # (@testing-library/jest-dom 7 支持 vitest 4)。
-        run: npm ci
+        # 可复现安装:严格按仓库提交的 pnpm-lock.yaml 安装。
+        run: pnpm install --frozen-lockfile
 
       - name: Run unit tests
-        run: npm test
+        run: pnpm test
 
       - name: Typecheck
-        run: npm run typecheck
+        run: pnpm typecheck
 
       - name: Verify release version
         shell: bash
@@ -59,15 +61,15 @@ jobs:
           fi
 
       - name: Build
-        run: npm run build
+        run: pnpm build
 
       # 发布闸门:产物必须跨 checkout 路径可复现,且真浏览器里面板确实能用。
       # 0.18.1 的滚不动回归就是「构建全绿、界面坏掉」,这两步专门拦这一类。
       - name: Verify reproducible build
-        run: npm run repro
+        run: pnpm repro
 
       - name: Browser smoke (real Chrome)
-        run: npm run smoke
+        run: pnpm smoke
 
       - name: Update npm for trusted publishing
         run: npm install --global npm@latest
