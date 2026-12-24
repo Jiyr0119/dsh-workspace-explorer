@@ -244,7 +244,9 @@ const FILE_META: Record<string, [string, string]> = {
   md: ['#4f8ac9', 'markdown'], mdx: ['#4f8ac9', 'markdown'], txt: ['#8a919c', 'plain'], rst: ['#4f8ac9', 'markdown'],
   css: ['#2965f1', 'css'], scss: ['#c6538c', 'css'], less: ['#1d70b8', 'css'],
   html: ['#e34c26', 'code'], htm: ['#e34c26', 'code'], xml: ['#e34c26', 'code'],
-  svg: ['#5a67d8', 'image'], png: ['#5a67d8', 'image'], jpg: ['#5a67d8', 'image'], jpeg: ['#5a67d8', 'image'], gif: ['#5a67d8', 'image'], webp: ['#5a67d8', 'image'], ico: ['#5a67d8', 'image'], avif: ['#5a67d8', 'image'],
+  // 位图/矢量图统一用 image 图标(含 bmp)。点击后的图片预览由 DSH 原生文档预览承担
+  // (见 openInPlatformPreview):本插件不自绘图片查看器,也不回退到二进制提示。
+  svg: ['#5a67d8', 'image'], png: ['#5a67d8', 'image'], jpg: ['#5a67d8', 'image'], jpeg: ['#5a67d8', 'image'], gif: ['#5a67d8', 'image'], webp: ['#5a67d8', 'image'], bmp: ['#5a67d8', 'image'], ico: ['#5a67d8', 'image'], avif: ['#5a67d8', 'image'],
   sql: ['#c98a1b', 'config'],
 }
 const DEFAULT_META: [string, string] = ['#8a919c', 'plain']
@@ -599,6 +601,8 @@ async function readWholeForMenu(sessionId: string, path: string, maxBytes: numbe
  *
  * 0.17 起本插件不再自绘预览/分页:行点击、键盘激活、`:line` 行号与右键菜单
  * 全部走这里,由平台按资源地址选择文本/Markdown/图片/PDF/Office 等渲染器。
+ * 图片(png/jpg/jpeg/gif/webp/bmp/ico/avif/svg 等)预览由 DSH 原生文档预览承担;
+ * 本插件不自绘图片查看器,也不把图片判成二进制只给「插入引用」提示。
  * @param sessionId - 目标 Session(资源地址里带 Session 身份)。
  * @param path - 文件绝对路径。
  * @param line - 可选跳转行号(内容搜索命中)。
@@ -2155,6 +2159,13 @@ export function Panel(props: {
         if (el?.parentElement) el.parentElement.style.width = 'min(var(--dshwe-base-w, 384px), calc(100vw - 32px))'
       }}>
       <div className={C('dshwe-head')}>
+        {/* 浮层形态:关闭按钮放头部最左侧,远离窗口右上角的原生关闭按钮(issue #1);
+           原生右侧栏 tab 形态由平台侧栏负责关闭,这里不渲染本按钮。 */}
+        {variant === 'tab' ? null : (
+          <button type="button" className={C('dshwe-icobtn')} onClick={closeDrawer} title={tr('close')} aria-label={tr('close')}>
+            <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
+          </button>
+        )}
         <span className={C('dshwe-head-ico')}>
           <svg viewBox="0 0 16 16" width={17} height={17} aria-hidden="true"><path d={FOLDER_D} fill="currentColor" /></svg>
         </span>
@@ -2162,11 +2173,6 @@ export function Panel(props: {
         <button type="button" className={C('dshwe-icobtn')} onClick={refresh} title={tr('refresh')} aria-label={tr('refresh')}>
           <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89M13.5 1.5v3h-3" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
         </button>
-        {variant === 'tab' ? null : (
-          <button type="button" className={C('dshwe-icobtn')} onClick={closeDrawer} title={tr('close')} aria-label={tr('close')}>
-            <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" /></svg>
-          </button>
-        )}
       </div>
       <div className={C('dshwe-tabs')} role="tablist" aria-label={tr('panel.title')} onKeyDown={onTabListKeyDown}>
         <button type="button" role="tab" id={tabId('files')} aria-controls={tabPanelId('files')} aria-selected={tab === 'files'}

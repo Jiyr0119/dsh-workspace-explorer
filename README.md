@@ -76,7 +76,7 @@ Inspired by the VS Code / Cursor project tree, filling the gap of a missing dire
 - 🖱 **Multi-select & batch insert** — Shift / ⌘ click to select multiple rows, then insert all of them at once as `@` references
 - 🌓 **Theme-aware** — built entirely on DSH's `--dsw-alias-*` design tokens; adapts to light/dark with a native tab/dialog look
 - 🔍 **Name + content search** — file-name matches from the platform search, content hits from packaged ripgrep with `:line` chips and highlighted snippets
-- 👁 **Platform-native preview** — clicking a row opens DSH's own document preview (markdown, HTML, images, PDF, Office, Excel, incremental paging, `:line` jump); the plugin no longer renders its own viewer
+- 👁 **Platform-native preview** — clicking a file row or choosing **Open preview in the sidebar** hands the file to DSH's own document preview (markdown, HTML, PDF, Office, Excel, incremental paging, `:line` jump); **image preview is handled by DSH's native preview**, with common image extensions png / jpg / jpeg / gif / webp / bmp / ico / svg on that same native path; the plugin no longer draws its own viewer and does not render images itself
 - ✏️ **Editing with conflict detection** — an accessible modal (opened from the row menu or the preview header) saves with `expectedVersion` + `expectedSize`, refuses to overwrite a file changed outside, and shows `+N −M` plus a unified diff after saving
 - 🗂 **Native right sidebar tab** — the explorer docks as a first-class DSH right sidebar tab (docked / floating / full-screen / split, per-session layout persistence, reveal flash) instead of a floating overlay; open it from the right sidebar guide page, the ⌘/Ctrl+Shift+E shortcut, or `/files` (the header entry is opt-in)
 - 🖱 **Platform context menu** — row actions (insert reference / insert content / open at line / copy path) are contributed to DSH's shared `file` and `directory` menus, so they also appear in file menus opened by other plugins, with the platform's focus, keyboard and dismissal behaviour
@@ -134,6 +134,14 @@ See [`docs/install.md`](./docs/install.md) for details, and [`ROADMAP.md`](./ROA
 3. Click a file, or drag it into the composer, then send.
 4. Use the **Settings** tab at the top of the panel (or DSH Settings → Workspace Explorer) to adjust panel behavior.
 5. Right-click any row for the shared DSH file menu: insert reference, insert content, copy path, and — for content-search hits — jump to that line in the native preview.
+
+#### Optional pairing: edit `.drawio` with DrawEdit
+
+Workspace Explorer does not bundle a `.drawio` diagram editor, but it hands files to DSH's file-type registry so an installed format-specific plugin can take over. We recommend [DrawEdit](https://github.com/zhang-guo-wen/dsh-drawioedit) (`@guowenzhang/dsh-drawioedit`): install it alongside this plugin in the same Web profile and the two work together — neither plugin needs a hard dependency on the other.
+
+- **Hand-off through the native registry / DrawEdit** — right-click a `.drawio` file and choose **Open preview in the sidebar**, or click the file row directly. Both hand the file to DSH's file-type registry and native preview; with DrawEdit installed, `.drawio` opens the DrawEdit canvas and edits can be written back to the original file.
+- **Workspace Explorer's built-in text editor** — right-click **Edit file**, or use **Edit** in the preview header. These open this plugin's own text-edit dialog (with version-conflict detection and inline diff) and do not load the DrawEdit canvas; use them when you want to edit the raw `.drawio` XML as text.
+- **Without DrawEdit** — `.drawio` is still previewed / handled the platform's default way: no error, and no hard dependency is required.
 
 ## Project Structure
 

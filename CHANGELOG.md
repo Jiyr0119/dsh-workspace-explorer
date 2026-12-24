@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.21.6 (2026-12-24)
+
+**修复两个用户反馈 issue：浮层关闭按钮误触、图片文件无法预览；README 推荐用 DrawEdit 编辑 `.drawio`。**
+
+### 修复 Fixed
+
+- **浮层关闭按钮远离窗口关闭按钮（#1）** — 浮层形态的关闭按钮移到头部最左侧（图标/标题之前），刷新按钮仍在右侧，远离窗口右上角的原生 ✕；原生右侧栏 tab 形态仍由平台负责关闭，不渲染插件自己的关闭按钮，Esc 关闭行为不变。新增 DOM 回归测试断言按钮顺序、浮层顶部偏移与关闭动作。
+- **图片文件统一走 DSH 原生预览（#1）** — 点击 png / jpg / jpeg / gif / webp / bmp / ico / svg 文件行均交给 `sidebarRight.openResource` 原生预览，不再出现旧版「二进制文件，仅支持插入引用」提示；补齐 `bmp` 图片图标并新增 DOM 回归测试覆盖 8 种格式与 bmp 徽标。图片渲染由 DSH 原生文档预览承担，插件不自绘查看器。
+- **README 推荐 DrawEdit 编辑 `.drawio`（#2）** — 中英文 README 的「使用 / Usage」新增可选搭配小节，推荐 `@guowenzhang/dsh-drawioedit`（[DrawEdit](https://github.com/zhang-guo-wen/dsh-drawioedit)）：右键「在右侧栏打开预览」/ 点击文件行把 `.drawio` 交给 DSH 文件类型注册表，安装 DrawEdit 后打开画布并写回原文件；右键「编辑文件」/ 预览头部「编辑」使用插件自带的文本编辑，不加载 DrawEdit 画布；双方无硬依赖。README 同时列出图片预览支持的常见扩展名。
+
+### 测试 Tests
+
+- 新增 `test/dom/issue1-close-button.test.tsx`、`test/dom/issue1-image-preview.test.tsx`、`test/issue2-docs.test.ts`（3 个文件 / 6 例）；全量 425 例 / 37 个文件通过。
+
+### 验证 Verification
+
+- `npm test`:425 例全绿；`npm run typecheck`、`npm run build`、`npm run repro`（16 个 `lib/` 文件跨 checkout 路径逐字节一致）、`npm run smoke`（真 Chrome 11/11）全部通过；`lib/client.js` 已重建。
+
 ## 0.21.5 (2026-12-22)
 
 **适配 DSH 0.3.0-rc.4（适配最新 RC）。** 平台 devDependencies 升到 DSH 0.3.0-rc.4；419 项测试、类型检查全部通过。

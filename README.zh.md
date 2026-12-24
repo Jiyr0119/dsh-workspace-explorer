@@ -95,7 +95,7 @@
 - 🖱 **多选批量插入** — Shift / ⌘ 点击多选,一键把所选行批量插入为 `@` 引用
 - 🌓 **跟随主题** — 全部使用 DSH 的 `--dsw-alias-*` 设计 token,浅色/深色自动适配;原生弹窗外观(16px 圆角、lv3 阴影)
 - 🔍 **文件名 + 内容搜索** — 文件名走平台搜索,内容命中来自内置 ripgrep,带 `:line` 行号与高亮片段
-- 👁 **平台原生预览** — 点击行打开 DSH 自带的文档预览(markdown / HTML / 图片 / PDF / Office / Excel、增量分页、`:line` 跳行);插件不再自绘查看器
+- 👁 **平台原生预览** — 点击文件行或右键「在右侧栏打开预览」会把文件交给 DSH 自带的文档预览(markdown / HTML / PDF / Office / Excel、增量分页、`:line` 跳行);**图片预览由 DSH 原生预览承担**,常见图片扩展名 png / jpg / jpeg / gif / webp / bmp / ico / svg 都走这条原生链路;插件不再自绘查看器,也不自行渲染图片
 - ✏️ **带冲突检测的编辑** — 可访问的模态(从行右键或预览头部打开)以 `expectedVersion` + `expectedSize` 保存,文件被外部修改时拒绝覆盖,保存后显示 `+N −M` 与 unified diff
 ## 快速开始
 
@@ -133,6 +133,14 @@ dsh plugin --profile web add -w @jiyr0119/dsh-workspace-explorer@latest
 2. 展开目录浏览文件
 3. 点击文件用平台原生预览打开,或拖进聊天输入框 / 用行尾按钮 / 右键菜单插入 `@` 引用或文件内容后发送
 4. 用面板顶部的「设置」Tab(或 DSH 设置 → 工作区资源管理器)调整面板行为
+
+#### 可选搭配:用 DrawEdit 编辑 `.drawio`
+
+Workspace Explorer 不内置 `.drawio` 图形编辑器,但会把文件交给 DSH 的文件类型注册表,让已安装的格式专用插件接管。推荐搭配 [DrawEdit](https://github.com/zhang-guo-wen/dsh-drawioedit)(包名 `@guowenzhang/dsh-drawioedit`):在同一个 Web profile 中同时安装本插件与 DrawEdit 即可协作,双方都不需要对彼此增加硬依赖。
+
+- **交给原生注册表 / DrawEdit** — 右键 `.drawio` 选 **「在右侧栏打开预览」**,或直接点击文件行,都会把文件交给 DSH 文件类型注册表 / 原生预览;安装了 DrawEdit 后,`.drawio` 会打开 DrawEdit 画布,编辑后可写回原文件。
+- **Workspace Explorer 自带的文本编辑** — 右键 **「编辑文件」**,或预览头部的 **「编辑」**,打开的是本插件自带的文本编辑对话框(带版本冲突检测与内联 diff),不会加载 DrawEdit 画布;想直接改 `.drawio` 的 XML 文本时可以用它。
+- **未安装 DrawEdit 时** — `.drawio` 仍按平台默认方式预览 / 处理,不报错,也不强制依赖 DrawEdit。
 
 ## 目录结构
 
