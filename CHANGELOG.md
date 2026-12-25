@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.21.7 (2026-12-25)
+
+**适配 DSH 0.3.0-rc.5。** 13 个 `@deepseek-ai/dsh-*` 平台 devDependencies 由 0.3.0-rc.4 对齐到 0.3.0-rc.5；核对 rc.4→rc.5 的实际发布包后确认本插件用到的 API、事件、槽位、客户端注入与 Typert Remote 契约无变化，无功能改动，仅版本、依赖与文档更新。
+
+### 变更 Changed
+
+- **平台依赖对齐 rc.5** — `devDependencies` 中 13 个 `@deepseek-ai/dsh-*` 由 `0.3.0-rc.4` 升到 `0.3.0-rc.5`（保持精确写法），`pnpm-lock.yaml` 重新生成；非 `dsh-*` 依赖（`@deepseek-ai/cordis`、`@deepseek-ai/schemastery`、React、构建工具等）保持不变。用 pnpm 11 清空 `node_modules` 后 `pnpm install --frozen-lockfile`，锁文件内 158 处 rc.5、0 处 rc.4/rc.1；根 `node_modules` 13 个直接依赖与 `.pnpm` 虚拟存储 30 个 dsh 包实例全部解析到 0.3.0-rc.5。
+- **engines 复核** — `engines.dsh` 仍为 `>=0.3.0-rc.1 <0.4.0-0`；semver 判定 `0.3.0-rc.5` 满足（`0.3.0-rc.1` / `0.3.0-rc.4` / `0.3.0` 同样满足，`0.4.0-0` 被排除），范围未改。
+- **rc.4→rc.5 变更面核对** — 下载 rc.4 与 rc.5 的 46 个发布包（13 个直接依赖 + `dsh.client.inject`、运行时与 SDK 相关的客户端/API/传递依赖）逐文件比对：44 个包仅 `package.json` 版本与依赖钉版变化；`dsh-client-ui-sidebar` 仅 `lib/client.js` 内构建提交哈希变化（`63fc956` → `2166715`），`dsh-client-ui-settings-general` 仅内嵌当前版本字符串 `0.3.0-rc.4` → `0.3.0-rc.5`；全部 `.d.ts` 与 `lib/` 导出、事件、槽位、`dsh-api-workspace-files` / `dsh-api-workspace-controller` 类型、`dsh-typert-protocol` Remote 契约逐字节一致。官方说明中的 pwsh 参数兼容改动落在 `dsh-tool-pwsh`（本插件未使用），后台状态显示不在本插件注入/调用面；无需源码适配。
+- **README 当前版本同步** — 中英文 README 的 Version / 版本 段由 v0.21.2 更新为 v0.21.7，并注明自 v0.21.5 起平台 devDependencies 跟随 DSH 0.3.0-rc.x、v0.21.7 针对 rc.5 验证。
+
+### 测试 Tests
+
+- 全量 `pnpm test`：425 例 / 37 个文件通过（node + jsdom 两个项目；与 0.21.6 基线一致，无新增/删除用例）。
+- `pnpm typecheck`、`pnpm build`、`pnpm repro`（16 个 `lib/` 文件跨 checkout 路径逐字节一致、无绝对路径泄漏）、`pnpm smoke`（真 Chrome 11/11）全部通过。
+
+### 验证 Verification
+
+- 安装：`pnpm install`（pnpm 11.29.1）后 `node_modules` 实际解析到 0.3.0-rc.5；随后 `rm -rf node_modules && pnpm install --frozen-lockfile` 复验通过。
+- `pnpm build` 后 `lib/` 16 个 tracked 文件与修改前逐字节一致（源码未变，无需提交产物 diff）；`pnpm test` 425/425、`pnpm typecheck`、`pnpm repro`、`pnpm smoke` 11/11 全绿。
+
 ## 0.21.6 (2026-12-24)
 
 **修复两个用户反馈 issue：浮层关闭按钮误触、图片文件无法预览；README 推荐用 DrawEdit 编辑 `.drawio`。**

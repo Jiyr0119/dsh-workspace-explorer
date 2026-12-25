@@ -219,7 +219,7 @@ Remote 面按 **owner** 调用方(本机用户 / 已配对的 owner 设备)设�
 
 ## 版本
 
-当前版本 **v0.21.2**:Host 半区使用**零自建路由**形态——面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域。v0.21.0 补齐统一展示元数据(图标、中英 locale 元数据、单图详情页),新增「最近打开」分组、目录加载失败重试与更清晰的空态/搜索态;v0.21.1 让槽位注册崩溃安全;v0.21.2 硬化写入路径(拒绝 `.git`、TOCTOU 复核)、发布改为 `npm ci` + `--provenance`、从 npm 包移除旧 `dynamic/` 半区、信息性文本满足 AA 对比度,并补齐 tab/设置页 ARIA。
+当前版本 **v0.21.7**:Host 半区使用**零自建路由**形态——面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域。v0.21.0 补齐统一展示元数据(图标、中英 locale 元数据、单图详情页),新增「最近打开」分组、目录加载失败重试与更清晰的空态/搜索态;v0.21.1 让槽位注册崩溃安全;v0.21.2 硬化写入路径(拒绝 `.git`、TOCTOU 复核)、发布改为 `npm ci` + `--provenance`、从 npm 包移除旧 `dynamic/` 半区、信息性文本满足 AA 对比度,并补齐 tab/设置页 ARIA。自 v0.21.5 起平台 devDependencies 跟随 DSH 0.3.0-rc.x;v0.21.7 已针对 DSH 0.3.0-rc.5 验证。
 变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## Roadmap
