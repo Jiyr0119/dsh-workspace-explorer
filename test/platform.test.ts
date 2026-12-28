@@ -131,47 +131,65 @@ describe('failure classification', () => {
 // ---------------------------------------------------------------------------
 // 平台面契约:用假 face 验证调用参数与失败码透传(决定是否回退的关键)
 // ---------------------------------------------------------------------------
-import { remoteList, remoteSearchNames, remoteWholeText, setWorkspaceFilesFace, WHOLE_TEXT_CHANGED_CODE } from '../src/client/platform'
-import type { WorkspaceFilesFace } from '../src/client/platform'
+import {
+  locationFor, remoteList, remoteSearchNames, remoteWatch, remoteWholeText, setWorkspaceFilesFace, WHOLE_TEXT_CHANGED_CODE,
+} from '../src/client/platform'
+import type { WorkspaceFilesFace, WorkspaceTarget } from '../src/client/platform'
+import type { WorkspaceByteReadOptions, WorkspaceLocation } from '@deepseek-ai/dsh-api-workspace-files/types'
 
-type ReadArgs = { sessionId: string; path: string; range: { offset?: number; limit?: number } }
-type ListArgs = { sessionId: string; path: string }
-type SearchArgs = { sessionId: string; request: { query: string; excludedPaths: readonly string[]; includeHidden: boolean; respectGitignore: boolean } }
+type ReadArgs = { sessionId: string; location: WorkspaceLocation; range: { offset?: number; limit?: number } }
+type ListArgs = { sessionId: string; location: WorkspaceLocation }
+type SearchArgs = { sessionId: string; location: WorkspaceLocation; request: { query: string; excludedPaths: readonly string[]; includeHidden: boolean; respectGitignore: boolean } }
+type ChangeArgs = { sessionId: string; location: WorkspaceLocation }
+type ByteArgs = { sessionId: string; location: WorkspaceLocation; options: WorkspaceByteReadOptions }
+
+/** 本机目标的简写(0.4:本机 Session 省略 hostId)。 */
+const local = (sessionId = 's1'): WorkspaceTarget => ({ sessionId })
 
 /** 可编程的假平台面:记录调用参数,按序返回给定结果。 */
-function fakeFace(over: Partial<WorkspaceFilesFace> & { reads?: unknown[]; lists?: unknown[]; searches?: unknown[] }): {
+function fakeFace(over: Partial<WorkspaceFilesFace> & { reads?: unknown[]; lists?: unknown[]; searches?: unknown[]; bytes?: unknown[] }): {
   face: WorkspaceFilesFace
   readCalls: ReadArgs[]
   listCalls: ListArgs[]
   searchCalls: SearchArgs[]
+  changeCalls: ChangeArgs[]
+  byteCalls: ByteArgs[]
 } {
   const readCalls: ReadArgs[] = []
   const listCalls: ListArgs[] = []
   const searchCalls: SearchArgs[] = []
+  const changeCalls: ChangeArgs[] = []
+  const byteCalls: ByteArgs[] = []
   const reads = over.reads ?? []
   const lists = over.lists ?? []
   const searches = over.searches ?? []
+  const bytes = over.bytes ?? []
   const face: WorkspaceFilesFace = {
-    async list(sessionId, path) {
-      listCalls.push({ sessionId, path })
+    async list(sessionId, location) {
+      listCalls.push({ sessionId, location })
       return lists.shift() as never
     },
-    async read(sessionId, path, range) {
-      readCalls.push({ sessionId, path, range })
+    async read(sessionId, location, range) {
+      readCalls.push({ sessionId, location, range })
       return reads.shift() as never
+    },
+    async readBytes(sessionId, location, options) {
+      byteCalls.push({ sessionId, location, options })
+      return bytes.shift() as never
     },
     async stat() {
       return { ok: false, error: { code: 'workspace-file/not-found' } } as never
     },
-    async search(sessionId, request) {
-      searchCalls.push({ sessionId, request })
+    async search(sessionId, location, request) {
+      searchCalls.push({ sessionId, location, request })
       return searches.shift() as never
     },
-    changes() {
+    changes(sessionId, location) {
+      changeCalls.push({ sessionId, location })
       return (async function* () { /* 无帧 */ })()
     },
   }
-  return { face, readCalls, listCalls, searchCalls }
+  return { face, readCalls, listCalls, searchCalls, changeCalls, byteCalls }
 }
 
 const text = (over: Record<string, unknown>): never => ({
@@ -190,8 +208,9 @@ describe('remoteWholeText contract (platform paging semantics)', () => {
       ],
     })
     setWorkspaceFilesFace(face)
-    const result = await remoteWholeText('s1', '/ws/a.ts', 1024)
+    const result = await remoteWholeText(local(), '/ws/a.ts', 1024)
     expect(result).toEqual({ ok: true, text: 'a\nb', version: 'v1', size: 3 })
+    expect(readCalls[0]?.location).toEqual({ path: '/ws/a.ts' })
     expect(readCalls.map((call) => call.range)).toEqual([{ offset: 1 }, { offset: 2 }])
   })
 
@@ -203,7 +222,7 @@ describe('remoteWholeText contract (platform paging semantics)', () => {
       ],
     })
     setWorkspaceFilesFace(face)
-    const result = await remoteWholeText('s1', '/ws/a.ts', 1024)
+    const result = await remoteWholeText(local(), '/ws/a.ts', 1024)
     expect(result).toMatchObject({ ok: true, text: 'a\n\n' })
     expect(readCalls.map((call) => call.range.offset)).toEqual([1, 3])
   })
@@ -211,7 +230,7 @@ describe('remoteWholeText contract (platform paging semantics)', () => {
   it('restores the trailing newline that platform pages do not carry', async () => {
     const { face } = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 2 })] })
     setWorkspaceFilesFace(face)
-    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a\n' })
+    expect(await remoteWholeText(local(), '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a\n' })
     // LLM 常见的“文件以换行结尾”在跨页时也要还原:页文本 'a' + 'b' → 'a\nb' + 末尾 '\n'
     const second = fakeFace({
       reads: [
@@ -220,35 +239,35 @@ describe('remoteWholeText contract (platform paging semantics)', () => {
       ],
     })
     setWorkspaceFilesFace(second.face)
-    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a\nb\n' })
+    expect(await remoteWholeText(local(), '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a\nb\n' })
   })
 
   it('keeps the text as-is when the file has no trailing newline', async () => {
     const { face } = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 1 })] })
     setWorkspaceFilesFace(face)
-    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a' })
+    expect(await remoteWholeText(local(), '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'a' })
   })
 
   it('restores a file that is only a newline', async () => {
     const { face } = fakeFace({ reads: [text({ text: '', lines: 1, eof: true, bytes: 1 })] })
     setWorkspaceFilesFace(face)
-    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\n' })
+    expect(await remoteWholeText(local(), '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\n' })
   })
 
   it('restores a UTF-8 BOM stripped by the platform text decoder', async () => {
     // TextDecoder('utf-8') 默认吞掉 BOM(3 字节);保存时必须还原,否则文件开头被改
     const noNewline = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 4 })] })
     setWorkspaceFilesFace(noNewline.face)
-    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\uFEFFa' })
+    expect(await remoteWholeText(local(), '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\uFEFFa' })
     const withNewline = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 5 })] })
     setWorkspaceFilesFace(withNewline.face)
-    expect(await remoteWholeText('s1', '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\uFEFFa\n' })
+    expect(await remoteWholeText(local(), '/ws/a.ts', 1024)).toMatchObject({ ok: true, text: '\uFEFFa\n' })
   })
 
   it('refuses when page text and the reported file size disagree', async () => {
     const { face } = fakeFace({ reads: [text({ text: 'a', lines: 1, eof: true, bytes: 99 })] })
     setWorkspaceFilesFace(face)
-    const result = await remoteWholeText('s1', '/ws/a.ts', 1024)
+    const result = await remoteWholeText(local(), '/ws/a.ts', 1024)
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe(WHOLE_TEXT_CHANGED_CODE)
@@ -257,7 +276,7 @@ describe('remoteWholeText contract (platform paging semantics)', () => {
   it('refuses instead of returning a partial file when the platform says it is too large', async () => {
     const { face } = fakeFace({ reads: [text({ text: 'partial', lines: 1, eof: false, bytes: 10 * 1024 * 1024 })] })
     setWorkspaceFilesFace(face)
-    const result = await remoteWholeText('s1', '/ws/big.ts', 4 * 1024 * 1024)
+    const result = await remoteWholeText(local(), '/ws/big.ts', 4 * 1024 * 1024)
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('workspace-file/too-large')
@@ -266,7 +285,7 @@ describe('remoteWholeText contract (platform paging semantics)', () => {
   it('refuses rather than loop when a page reports no progress', async () => {
     const { face } = fakeFace({ reads: [text({ text: '', lines: 0, eof: false })] })
     setWorkspaceFilesFace(face)
-    const result = await remoteWholeText('s1', '/ws/loop.ts', 4 * 1024 * 1024)
+    const result = await remoteWholeText(local(), '/ws/loop.ts', 4 * 1024 * 1024)
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('workspace-file/too-large')
@@ -280,7 +299,7 @@ describe('remoteWholeText contract (platform paging semantics)', () => {
       ],
     })
     setWorkspaceFilesFace(face)
-    const result = await remoteWholeText('s1', '/ws/a.ts', 1024)
+    const result = await remoteWholeText(local(), '/ws/a.ts', 1024)
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe(WHOLE_TEXT_CHANGED_CODE)
@@ -291,7 +310,7 @@ describe('remoteWholeText contract (platform paging semantics)', () => {
     setWorkspaceFilesFace(face)
     const controller = new AbortController()
     controller.abort()
-    const result = await remoteWholeText('s1', '/ws/a.ts', 1024, controller.signal)
+    const result = await remoteWholeText(local(), '/ws/a.ts', 1024, controller.signal)
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('gateway/cancelled')
@@ -316,8 +335,8 @@ describe('remoteList contract', () => {
       }],
     })
     setWorkspaceFilesFace(face)
-    const result = await remoteList('s1', '/ws/', 'src', undefined, ['node_modules'])
-    expect(listCalls[0]).toEqual({ sessionId: 's1', path: '/ws/src' })
+    const result = await remoteList(local(), '/ws/', 'src', undefined, ['node_modules'])
+    expect(listCalls[0]).toEqual({ sessionId: 's1', location: { path: '/ws/src' } })
     if (!result.ok) throw new Error('expected success')
     expect(result.entries.map((entry) => entry.name)).toEqual(['sub', 'a.ts', 'b.ts'])
     expect(result.entries[0]?.path).toBe('/ws/src/sub')
@@ -327,7 +346,7 @@ describe('remoteList contract', () => {
   it('reports the platform failure code unchanged', async () => {
     const { face } = fakeFace({ lists: [{ ok: false, error: { code: 'workspace-file/outside-workspace' } }] })
     setWorkspaceFilesFace(face)
-    const result = await remoteList('s1', '/other', '')
+    const result = await remoteList(local(), '/other', '')
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('workspace-file/outside-workspace')
@@ -343,11 +362,12 @@ describe('remoteSearchNames contract', () => {
       }],
     })
     setWorkspaceFilesFace(face)
-    const result = await remoteSearchNames('s1', 'a', {
+    const result = await remoteSearchNames(local(), '/ws', 'a', {
       excludedPaths: ['node_modules'],
       includeHidden: false,
       respectGitignore: false,
     })
+    expect(searchCalls[0]?.location).toEqual({ path: '/ws' })
     expect(searchCalls[0]?.request).toEqual({
       query: 'a',
       excludedPaths: ['node_modules'],
@@ -361,10 +381,55 @@ describe('remoteSearchNames contract', () => {
   it('surfaces a search failure code unchanged', async () => {
     const { face } = fakeFace({ searches: [{ ok: false, error: { code: 'workspace-file/search-failed' } }] })
     setWorkspaceFilesFace(face)
-    const result = await remoteSearchNames('s1', 'a')
+    const result = await remoteSearchNames(local(), '/ws', 'a')
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('unreachable')
     expect(result.code).toBe('workspace-file/search-failed')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// DSH 0.4:六个 RPC 的第二个参数改为 WorkspaceLocation({ path, hostId? })
+// ---------------------------------------------------------------------------
+
+describe('workspaceFiles WorkspaceLocation contract (0.4 explicit hostId)', () => {
+  const remote = (): WorkspaceTarget => ({ sessionId: 's1', hostId: 'exec-1' })
+
+  it('omits hostId for local Sessions and keeps absolute paths', () => {
+    expect(locationFor('/ws/a.ts')).toEqual({ path: '/ws/a.ts' })
+    expect(locationFor('/ws/a.ts', '')).toEqual({ path: '/ws/a.ts' })
+    expect(locationFor('/ws/a.ts', 'exec-1')).toEqual({ hostId: 'exec-1', path: '/ws/a.ts' })
+  })
+
+  it('sends the execution host on list and read', async () => {
+    const { face, listCalls, readCalls } = fakeFace({
+      lists: [{ ok: true, value: { path: 'src', entries: [], truncated: false } }],
+      reads: [text({ text: 'x', lines: 1, eof: true, bytes: 1 })],
+    })
+    setWorkspaceFilesFace(face)
+    expect(await remoteList(remote(), '/remote/ws', 'src')).toMatchObject({ ok: true })
+    expect(await remoteWholeText(remote(), '/remote/ws/a.ts', 1024)).toMatchObject({ ok: true, text: 'x' })
+    expect(listCalls[0]).toEqual({ sessionId: 's1', location: { hostId: 'exec-1', path: '/remote/ws/src' } })
+    expect(readCalls[0]?.location).toEqual({ hostId: 'exec-1', path: '/remote/ws/a.ts' })
+  })
+
+  it('sends the execution host on readBytes, search and changes', async () => {
+    const data = new Uint8Array([1, 2, 3])
+    const { face, byteCalls, searchCalls, changeCalls } = fakeFace({
+      bytes: [{ ok: true, value: { absolutePath: '/remote/ws/a.png', version: 'v', bytes: 3, offset: 0, data, eof: true } }],
+      searches: [{ ok: true, value: { matches: [], truncated: false, incomplete: false } }],
+    })
+    setWorkspaceFilesFace(face)
+    expect(await remoteReadBytes(remote(), '/remote/ws/a.png', 1024)).toMatchObject({ ok: true, size: 3 })
+    expect(await remoteSearchNames(remote(), '/remote/ws', 'q')).toMatchObject({ ok: true })
+    const controller = new AbortController()
+    const generator = remoteWatch(remote(), '/remote/ws/src', controller.signal)
+    await generator.next()
+    expect(byteCalls[0]).toEqual({
+      sessionId: 's1', location: { hostId: 'exec-1', path: '/remote/ws/a.png' }, options: {},
+    })
+    expect(searchCalls[0]?.location).toEqual({ hostId: 'exec-1', path: '/remote/ws' })
+    expect(changeCalls[0]).toEqual({ sessionId: 's1', location: { hostId: 'exec-1', path: '/remote/ws/src' } })
   })
 })
 
@@ -542,26 +607,26 @@ describe('remoteReadBytes (binary reads for attachment drags)', () => {
   })
 
   it('reports no-remote when the platform face is absent or lacks readBytes', async () => {
-    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'no-remote' })
+    expect(await remoteReadBytes(local(), '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'no-remote' })
     const legacy: WorkspaceFilesFace = { ...bytesFace(null) }
     delete (legacy as { readBytes?: unknown }).readBytes
     setWorkspaceFilesFace(legacy)
-    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'no-binary-face' })
+    expect(await remoteReadBytes(local(), '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'no-binary-face' })
   })
 
   it('maps a complete byte window and refuses partial or oversized reads', async () => {
     const data = new Uint8Array([1, 2, 3])
     setWorkspaceFilesFace(bytesFace({ ok: true, value: { absolutePath: '/ws/a.png', version: 'v', bytes: 3, offset: 0, data, eof: true } }))
-    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: true, size: 3, absolutePath: '/ws/a.png', eof: true })
+    expect(await remoteReadBytes(local(), '/ws/a.png', 1024)).toMatchObject({ ok: true, size: 3, absolutePath: '/ws/a.png', eof: true })
     setWorkspaceFilesFace(bytesFace({ ok: true, value: { absolutePath: '/ws/a.png', version: 'v', bytes: 3, offset: 0, data, eof: false } }))
-    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large' })
+    expect(await remoteReadBytes(local(), '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large' })
     setWorkspaceFilesFace(bytesFace({ ok: true, value: { absolutePath: '/ws/a.png', version: 'v', bytes: 4096, offset: 0, data, eof: true } }))
-    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large' })
+    expect(await remoteReadBytes(local(), '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large' })
   })
 
   it('passes Host failures through with their stable code', async () => {
     setWorkspaceFilesFace(bytesFace({ ok: false, error: { code: 'workspace-file/too-large', message: 'cap' } }))
-    expect(await remoteReadBytes('s1', '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large', error: 'cap' })
+    expect(await remoteReadBytes(local(), '/ws/a.png', 1024)).toMatchObject({ ok: false, code: 'workspace-file/too-large', error: 'cap' })
   })
 })
 

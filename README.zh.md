@@ -7,7 +7,7 @@
 [![CI](https://github.com/Jiyr0119/dsh-workspace-explorer/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-workspace-explorer/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-workspace-explorer)](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer)
-![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
+![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.x-4c8dff)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 <!-- badges:end -->
 
@@ -195,7 +195,8 @@ dsh-workspace-explorer/
 
 | 能力 | 机制 |
 |---|---|
-| 目录列表、分页读取、按名搜索、实时刷新 | 平台 `ctx.remote.workspaceFiles`(绑定 Session、感知沙箱) |
+| 目录列表、分页读取、按名搜索、实时刷新 | 平台 `ctx.remote.workspaceFiles`(0.4:显式 `{ path, hostId? }`;本机或远程执行主机、感知沙箱) |
+| 远程执行主机 | 从已打开的 Session 绑定读取 `workingDirectoryHost` 投影;预览/插入地址带 `?host=`;编辑与本地内容搜索仅限本机 |
 | 保存 + 内容搜索 | 本插件自己的 `ctx.remote.workspaceExplorer` Remote 命名空间(`write` / `contentSearch` / `changesSummary`) |
 | 面板外壳 | 原生右侧栏 tab(`sidebarRight.openTab`);旧版 DSH 回退为 `shell.overlay` 浮层 |
 | 会话头部入口(可选) | `conversation.session.header.utilities` 槽位,默认关闭(`headerEntry` 设置) |
@@ -211,7 +212,8 @@ dsh-workspace-explorer/
 
 Remote 面按 **owner** 调用方(本机用户 / 已配对的 owner 设备)设计;平台 Gateway 仍负责 Peer 身份、授权与取消,其余由插件自己校验:
 
-- **写入根** — 只允许已登记工作区、部署 workspace 根,以及 wire `sessionId` 对应 Session 的 cwd;请求根必须词法落在允许根之下,**并且**允许根与请求根都经 `realpath` 解析,包含性以允许根的真实路径为锚点。
+- **写入根** — 只允许已登记工作区(DSH 0.4 起为各工作区默认环境的主目录,经 `ctx.workspaceRegistry.environments.mainDirectory` 读取)、部署 workspace 根,以及 wire `sessionId` 对应 Session 的 cwd;请求根必须词法落在允许根之下,**并且**允许根与请求根都经 `realpath` 解析,包含性以允许根的真实路径为锚点。
+- **远程执行主机(DSH 0.4)** — 读取、按名搜索、实时刷新与预览跟随 Session 的 `workingDirectoryHost`,六个 `workspaceFiles` RPC 传入 `{ path, hostId }`(文件资源地址带 `?host=`)。本插件自己的 Host `write` / `contentSearch` 与本地 turn recorder 仍只作用于本机:远程预览隐藏**编辑**,远程会话不跑本地内容搜索并给出明确说明,避免搜错机器,本地「本轮改动」分组也保持隐藏。
 - **写入目标** — `rel` 只按 `/` 切段;`..`、`.`、空段与任何 `\` 一律拒绝;`.git` 段(大小写不敏感、嵌套、尾随点/空格别名)与指向 `.git` 的 root 一律拒绝;拒绝符号链接目标;并在原子替换前**紧邻落盘再复核**父目录与目标的 `realpath` / `lstat`,父目录被换成工作区外符号链接时拒绝。内容上限 8 MiB,支持 `expectedSize` / `expectedVersion` 冲突检测与原子替换。
 - **内容搜索** — 同一套真实根包含性;打包 ripgrep 使用 `--no-config`、固定字符串,调用方上限只能收紧服务端上限,并有 15 秒超时与输出上限。
 - **`sessionId` 来自 wire。** 平台 `RemoteInvocation` 只暴露连接级 `peer` 与 `principal`,没有调用方聊天 Session 身份(Peer 按已认证浏览器/配对设备建立,同一 Peer 可浏览多个 Session;平台自己的 `workspaceFiles` 也从 wire 接收 `sessionId`)。非 owner 调用方携带 `sessionId` 会被拒绝(`workspace-explorer/session-not-bound`);owner 调用方仍可指定 Session —— 在 owner-only 边界内可接受。若未来 DSH 允许非 owner 访问本插件,需先由平台提供会话绑定再依赖 `sessionId`。
@@ -219,7 +221,7 @@ Remote 面按 **owner** 调用方(本机用户 / 已配对的 owner 设备)设�
 
 ## 版本
 
-当前版本 **v0.21.7**:Host 半区使用**零自建路由**形态——面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域。v0.21.0 补齐统一展示元数据(图标、中英 locale 元数据、单图详情页),新增「最近打开」分组、目录加载失败重试与更清晰的空态/搜索态;v0.21.1 让槽位注册崩溃安全;v0.21.2 硬化写入路径(拒绝 `.git`、TOCTOU 复核)、发布改为 `npm ci` + `--provenance`、从 npm 包移除旧 `dynamic/` 半区、信息性文本满足 AA 对比度,并补齐 tab/设置页 ARIA。自 v0.21.5 起平台 devDependencies 跟随 DSH 0.3.0-rc.x;v0.21.7 已针对 DSH 0.3.0-rc.5 验证。
+当前版本 **v0.21.8**:Host 半区使用**零自建路由**形态——面板是原生右侧栏 tab,文件读取与按名搜索走 `ctx.remote.workspaceFiles`,实时刷新走 `workspaceFiles.changes`,保存与内容搜索走本插件自己的 `ctx.remote.workspaceExplorer` Remote 方法,行内动作注册进 DSH 共享的 `file` / `directory` 右键菜单,面板设置写入 DSH settings 域。v0.21.0 补齐统一展示元数据(图标、中英 locale 元数据、单图详情页),新增「最近打开」分组、目录加载失败重试与更清晰的空态/搜索态;v0.21.1 让槽位注册崩溃安全;v0.21.2 硬化写入路径(拒绝 `.git`、TOCTOU 复核)、发布改为 `npm ci` + `--provenance`、从 npm 包移除旧 `dynamic/` 半区、信息性文本满足 AA 对比度,并补齐 tab/设置页 ARIA。v0.21.8 适配 DSH **0.4.0-rc.1**:`engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`,`@deepseek-ai/cordis` 为 `~4.3.0`,平台 devDependencies 钉在 `0.4.0-rc.1`;Host 工作区根目录改由 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 读取,六个 `workspaceFiles` RPC 改为 `(sessionId, { path, hostId? }, ...)` 并从已打开的 Session 绑定读取 `workingDirectoryHost` 的 `hostId`,Cordis 关联服务键改用 `remote:<namespace>`,`inputTriggers` 来自 `@deepseek-ai/dsh-client-input-trigger`。平台 devDependencies 自 v0.21.8 起跟随 DSH 0.4.0-rc.x;v0.21.8 已针对 DSH 0.4.0-rc.1 验证。
 变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## Roadmap

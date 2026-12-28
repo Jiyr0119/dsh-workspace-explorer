@@ -136,9 +136,18 @@ export interface ContentSearchRequest {
   sessionId?: string
 }
 
-/** 宿主工作区注册表的结构子集(`ctx.workspaceRegistry`)。 */
+/**
+ * 宿主工作区注册表的结构子集(`ctx.workspaceRegistry`,DSH 0.4+)。
+ *
+ * 0.4 起 `Workspace.path` 不再存在:工作区拥有一个环境,默认环境的主目录才是
+ * 它的目录,由 `environments.mainDirectory(workspace.defaultEnvironmentId)` 读出
+ * (见升级指南 workspace-environment)。
+ */
 export interface WorkspaceRegistryLike {
-  list(): ReadonlyArray<{ path: string }>
+  list(): ReadonlyArray<{ readonly defaultEnvironmentId: string }>
+  readonly environments: {
+    mainDirectory(id: string): string
+  }
 }
 
 /** `workspaceChanges.summary()` 里的一行(结构子集,只保留客户端需要的字段)。 */
@@ -870,8 +879,17 @@ export class WorkspaceExplorerService extends TypertRemoteService {
     const registry = this.services.registry
     if (registry !== undefined) {
       try {
+        const environments = registry.environments
         for (const workspace of registry.list()) {
-          if (typeof workspace.path === 'string' && workspace.path !== '') roots.add(workspace.path)
+          if (typeof environments?.mainDirectory !== 'function') continue
+          // 0.4:目录属于工作区的默认环境,不再由工作区记录直接给出 `path`。
+          // 单个环境缺失/异常不应把其它已确认的根一起丢掉。
+          try {
+            const directory = environments.mainDirectory(workspace.defaultEnvironmentId)
+            if (typeof directory === 'string' && directory !== '') roots.add(directory)
+          } catch {
+            // 环境记录缺失/尚未就绪:跳过这一条,由其它根决定是否允许。
+          }
         }
       } catch {
         // 注册表就绪前的瞬时错误:不让它把已确认的其它根一起丢掉。

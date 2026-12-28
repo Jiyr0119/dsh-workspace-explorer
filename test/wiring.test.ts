@@ -332,7 +332,11 @@ describe('client wiring (P2)', () => {
     const { ctx, recorded } = fakeContext()
     apply(ctx)
     expect(recorded.injected).toContainEqual(['remote'])
-    expect(recorded.injected).toContainEqual(['remote', 'remote.workspaceExplorer'])
+    // 0.4:Cordis 关联服务键名改为 `remote:<namespace>`(属性访问仍是 ctx.remote.<namespace>)。
+    expect(recorded.injected).toContainEqual(['remote', 'remote:workspaceExplorer'])
+    expect(recorded.injected).toContainEqual(['remote', 'remote:workspaceFiles'])
+    expect(recorded.injected.flat()).not.toContain('remote.workspaceExplorer')
+    expect(recorded.injected.flat()).not.toContain('remote.workspaceFiles')
     expect(recorded.mounted).toHaveLength(1)
     const contribution = recorded.mounted[0] as { package: string; descriptors: Array<{ namespace: string; method: string }> }
     expect(contribution.package).toBe('@jiyr0119/dsh-workspace-explorer')

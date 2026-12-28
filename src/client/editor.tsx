@@ -285,7 +285,7 @@ export function EditorDialog(props: EditorDialogProps): React.ReactNode {
     setShowDiff(false)
     setSaveError('')
     setNotice('')
-    void remoteWholeText(sessionId, absolutePath, EDIT_MAX_BYTES, ctl.signal).then((result) => {
+    void remoteWholeText({ sessionId }, absolutePath, EDIT_MAX_BYTES, ctl.signal).then((result) => {
       if (ctl.signal.aborted) return
       if (!result.ok) {
         setPhase('error')

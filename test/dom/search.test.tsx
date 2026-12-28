@@ -21,7 +21,7 @@ beforeEach(() => {
   ])
   withListing(h, `${ROOT}/src`, [{ name: 'b.ts', type: 'file', size: 20 }])
   // 按名搜索:只返回一个不在当前展开树里的文件
-  h.workspaceFiles.search = async (_sessionId: string, request: { query: string }) => ({
+  h.workspaceFiles.search = async (_sessionId: string, _location: unknown, request: { query: string }) => ({
     ok: true,
     value: {
       matches: request.query === 'foo' ? [{ path: 'docs/foo-notes.md', type: 'file' }] : [],

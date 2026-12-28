@@ -75,6 +75,15 @@ export interface DomRecording {
   injected: string[][]
   /** `remote.$mount()` 收到的 contribution。 */
   mounted: unknown[]
+  /** `inputTriggers.registerSource()` 收到的 @ 触发源(结构子集)。 */
+  triggerSources: Array<{
+    trigger: string
+    name: string
+    candidates: (
+      session: { sessionId: string },
+      req: { query: string },
+    ) => Promise<Array<{ name: string; description?: string }>>
+  }>
 }
 
 /** 一个 DOM 测试夹具。 */
@@ -90,14 +99,14 @@ export interface DomHarness {
   eventSource: { entries: unknown[]; getSnapshot(): { entries: unknown[] }; subscribe(fn: () => void): () => void }
   /** 假目录列举:绝对目录路径 → 条目。 */
   listings: Map<string, ListingEntry[]>
-  /** Session cwd(渲染面板前可改)。 */
-  state: { sessionCwd: string; workspacePath: string }
+  /** Session cwd / 工作区 / 可选执行主机(渲染面板前可改;`sessionHost` 模拟 0.4 远程执行主机)。 */
+  state: { sessionCwd: string; workspacePath: string; sessionHost: { id: string; cwd: string } | null }
   /** 从 slot 注册里取真实组件。 */
   component(name: string, keyOrId: string): AnyComponent
   /** 渲染真实的 TabBody(原生右侧栏 tab 正文)。 */
   mountPanel(overrides?: Record<string, unknown>): RenderResult
   /** 渲染真实的 DocumentActions(平台文档预览头部)。 */
-  mountDocumentActions(props: { absolutePath?: string; sessionId?: string }): RenderResult
+  mountDocumentActions(props: { absolutePath?: string; sessionId?: string; hostId?: string }): RenderResult
   /** 渲染真实的 EditorHost(全局编辑对话框宿主)。 */
   mountEditorHost(): RenderResult
   /** 渲染真实的 DockBridge(输入桥)。 */
@@ -134,13 +143,13 @@ function menuHook(recorded: DomRecording): () => unknown {
  * 建一个夹具:假 Context → 真实 `apply()` → 取出真实组件。
  * @returns 记录、假 Remote 面与渲染助手。
  */
-export function createHarness(): DomHarness {
+export function createHarness(initial: Partial<DomHarness['state']> = {}): DomHarness {
   const recorded: DomRecording = {
     slots: [], components: new Map(), opens: [], tabs: [], notices: [], drafts: [],
     menuOpens: [], triggerCalls: [], contextMenuEvents: [], menuKeyTargets: [],
-    contributions: [], commands: [], shortcuts: [], definitions: [], injected: [], mounted: [],
+    contributions: [], commands: [], shortcuts: [], definitions: [], injected: [], mounted: [], triggerSources: [],
   }
-  const state = { sessionCwd: ROOT, workspacePath: ROOT }
+  const state: DomHarness['state'] = { sessionCwd: ROOT, workspacePath: ROOT, sessionHost: null, ...initial }
   /** 绝对目录路径 → 条目(平台 `list` 的假数据)。 */
   const listings = new Map<string, ListingEntry[]>()
 
@@ -151,10 +160,12 @@ export function createHarness(): DomHarness {
   }
 
   const workspaceFiles: Record<string, any> = {
-    list: async (_sessionId: string, path: string): Promise<unknown> => {
-      const abs = path.replace(/\/+$/u, '')
+    // 0.4:六个 RPC 的第二个参数是 WorkspaceLocation({ path, hostId? });本机测试不带 hostId。
+    list: async (_sessionId: string, location: { path: string }): Promise<unknown> => {
+      const abs = location.path.replace(/\/+$/u, '')
       const entries = listings.get(abs) ?? []
-      const rel = abs === ROOT.replace(/\/+$/u, '') ? '' : abs.slice(ROOT.length + 1)
+      const root = (state.sessionHost?.cwd ?? state.sessionCwd).replace(/\/+$/u, '')
+      const rel = abs === root ? '' : abs.startsWith(`${root}/`) ? abs.slice(root.length + 1) : abs
       return { ok: true, value: { path: rel, entries, truncated: false } }
     },
     read: async (): Promise<unknown> => ({ ok: false, error: { code: 'workspace-file/not-found', message: 'not found' } }),
@@ -213,11 +224,37 @@ export function createHarness(): DomHarness {
     },
     sessions: {
       list: {
-        getSnapshot: (): { byId: Record<string, { cwd: string }> } => ({ byId: { [SESSION]: { cwd: state.sessionCwd } } }),
+        getSnapshot: (): { byId: Record<string, { cwd: string; projectionValues: { workingDirectory: string } }> } => ({
+          byId: { [SESSION]: { cwd: state.sessionCwd, projectionValues: { workingDirectory: state.sessionCwd } } },
+        }),
         subscribe: (): (() => void) => () => {},
       },
       scope: (id: string): { id: string } => ({ id }),
-      binding: (): { eventSource: DomHarness['eventSource'] } => ({ eventSource }),
+      binding: (): {
+        eventSource: DomHarness['eventSource']
+        session: {
+          projections: { faceOf: (key: string) => { getSnapshot: () => unknown } }
+          getSnapshot: () => { cwd: string }
+          workingDirectory: () => string
+          executionWorkingDirectory: () => string
+        }
+      } => ({
+        eventSource,
+        session: {
+          projections: {
+            faceOf: (key: string) => ({
+              getSnapshot: () => key === 'workingDirectoryHost'
+                ? state.sessionHost
+                : key === 'workingDirectory'
+                  ? state.sessionCwd
+                  : undefined,
+            }),
+          },
+          getSnapshot: () => ({ cwd: state.sessionCwd }),
+          workingDirectory: () => state.sessionCwd,
+          executionWorkingDirectory: () => state.sessionHost?.cwd ?? state.sessionCwd,
+        },
+      }),
     },
     uiSession: {
       adapter: { current: { getSnapshot: (): { key: string } => ({ key: SESSION }), subscribe: (): (() => void) => () => {} } },
@@ -233,7 +270,12 @@ export function createHarness(): DomHarness {
     commandUi: {
       register(command: DomRecording['commands'][number]): () => void { recorded.commands.push(command); return () => {} },
     },
-    inputTriggers: { registerSource: () => () => {} },
+    inputTriggers: {
+      registerSource: (source: DomRecording['triggerSources'][number]): (() => void) => {
+        recorded.triggerSources.push(source)
+        return () => {}
+      },
+    },
     // 组合里没有这些服务:走 apply() 的降级路径
     configForms: undefined,
     workspaces: undefined,
@@ -266,6 +308,14 @@ export function createHarness(): DomHarness {
     {
       sessionId: SESSION,
       useSessions: (selector: (s: unknown) => unknown) => selector({ byId: { [SESSION]: { cwd: state.sessionCwd } } }),
+      useProjection: (key: string): unknown => (
+        key === 'workingDirectoryHost'
+          ? state.sessionHost
+          : key === 'workingDirectory'
+            ? state.sessionCwd
+            : undefined
+      ),
+      useSession: (selector: (s: unknown) => unknown) => selector({ cwd: state.sessionCwd }),
       useWorkspaces: (selector: (s: unknown) => unknown) => selector({
         items: [{ workspaceId: 'w1', path: state.workspacePath, title: 'proj' }],
         state: 'ready',
@@ -317,8 +367,9 @@ export function withFileText(
 ): void {
   const version = options.version ?? 'v1'
   const bytes = options.bytes ?? new TextEncoder().encode(`${text}\n`).length
-  harness.workspaceFiles.read = async (_sessionId: string, path: string) => {
-    if (path !== absolutePath) return { ok: false, error: { code: 'workspace-file/not-found', message: 'not found' } }
+  harness.workspaceFiles.read = async (_sessionId: string, location: { path: string } | string) => {
+    const abs = typeof location === 'string' ? location : location.path
+    if (abs !== absolutePath) return { ok: false, error: { code: 'workspace-file/not-found', message: 'not found' } }
     return {
       ok: true,
       value: { absolutePath, version, bytes, offset: 1, text, lines: text === '' ? 0 : text.split('\n').length, eof: options.eof ?? true },

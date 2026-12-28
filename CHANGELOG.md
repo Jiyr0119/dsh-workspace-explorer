@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.21.8 (2026-12-28)
+
+**适配 DSH 0.4.0-rc.1。** 按 0.4 升级指南迁移 Host 工作区环境、Workspace Files 显式 `{ path, hostId? }` 坐标、Cordis `remote:<namespace>` 关联服务键与独立 `inputTriggers` 服务；支持远程执行主机读取，并让本机写入/内容搜索在远程会话里明确降级。
+
+### 兼容 Compatibility
+
+- **平台依赖对齐 0.4.0-rc.1** — 14 个 `@deepseek-ai/dsh-*` devDependencies（含新增的 `@deepseek-ai/dsh-client-input-trigger`）钉到 `0.4.0-rc.1`；`@deepseek-ai/cordis` 的 peer 与 devDep 升到 `~4.3.0`；`package.json` 版本升到 `0.21.8`，`engines.dsh` 改为 `>=0.4.0-rc.1 <0.5.0-0`（只接受 0.4 线），`pnpm-lock.yaml` 重新生成。
+- **Host 工作区根目录改读默认环境** — 0.4 的 `Workspace.path` 已移除：`WorkspaceRegistryLike` 改为 `list()` 返回 `{ defaultEnvironmentId }` 且带 `environments.mainDirectory(id)`；`explorerRoots` 对每个工作区调用 `environments.mainDirectory(defaultEnvironmentId)` 收集允许根，单个环境缺失/抛错只跳过该条，不再信任旧的 `Workspace.path`。
+- **Workspace Files 六个 RPC 改用显式 `WorkspaceLocation`** — `WorkspaceFilesFace` 与 `platform.ts` 的高层封装（`remoteList` / `remoteWholeText` / `remoteReadBytes` / `remoteSearchNames` / `remoteWatch`）全部改为 `(sessionId, { path, hostId? }, ...)`，绝对路径保持不变；本机 Session 省略 `hostId`，远程执行主机从已打开的 Session 绑定 / `workingDirectoryHost` 投影读取 `hostId` 并随每次调用发送。
+- **Cordis 关联服务键与 `inputTriggers`** — 客户端注入键由 `remote.workspaceExplorer` / `remote.workspaceFiles` 改为 `remote:workspaceExplorer` / `remote:workspaceFiles`（属性访问仍为 `ctx.remote.<namespace>`），并断言旧键不再出现；`InputTriggerSource` 类型改为从 `@deepseek-ai/dsh-client-input-trigger/client` 导入，`dsh.client.inject` 同时列出新触发服务包与仍负责菜单的 `dsh-client-ui-input-trigger`。`commandUi` 仍由标准 Web 组合里的 `ui-commands` + `client-commands` 提供（本包只注入服务，不自行定义）；`ui-commands` 的 `CommandContribution` 形状与本包结构子集兼容，无需改动。
+
+### 变更 Changed
+
+- **远程执行主机读取 / 预览** — `fileAddressFor` 按 0.4 `sessionFileAddress` 约定支持 `?host=<hostId>`；行右键目标（`ContextMenuTargetMap['file' | 'directory']`）与 `sidebar.right.tab.document.actions` owner 的 `hostId` 都透传到「插入内容」的 `workspaceFiles.read`、`readBytes` 附件读取与平台预览地址。`follow` 流新增的 `WorkspaceView.path` 仍由 0.4 控制器提供，本插件工作区选择器继续可用。
+- **本机能力在远程会话明确降级** — 本插件自己的 Host `write` 与 `contentSearch` 只能访问本机路径：远程预览与远程行菜单隐藏「编辑」入口（`writeRootCandidates` 对远程目标返回空）；远程会话跳过本地内容搜索（不再向 Host 发必然失败/可能搜错机器的请求），搜索区显示本地化说明 `hit.content.remote`，且不把它报成「搜索失败」或「文件名和内容都无匹配」；「本轮改动」摘要来自 Host 本地 turn recorder，远程会话同样隐藏且不取摘要，避免把本地变更挂到主机根下。`@` 触发源按 Session 执行目录 + `hostId` 搜索目标主机。
+- **测试替身与夹具迁移** — `WorkspaceRegistryLike` 测试替身改为默认环境 + `mainDirectory`；platform 假 face 改为记录 `location`；DOM harness 的假 `workspaceFiles` 按 `location.path` 工作，并模拟 Session 绑定里的 `workingDirectoryHost` 投影；新增远程执行主机 DOM 用例覆盖列表、搜索、预览地址、内容搜索降级、文档预览动作、右键菜单与 `@` 触发源。
+- **文档与文案** — 中英文 README 徽章改 `DSH-0.4.0--rc.x`，同步兼容说明、安全边界（默认环境主目录 / 远程执行主机只读边界）与当前版本段；8 种界面语言新增 `hit.content.remote`；新增清单与文档兼容守卫测试（版本、`engines`、`cordis`、`dsh-*` 版本、`dsh.client.inject`、README/CHANGELOG 声明）。
+- **其他 0.4 破坏面核对** — 本插件未使用 `session/search`、`newFilePreview`、`agentLoop.create`、timer 服务、`ctx.on` 布尔 prepend、Chat 正文宽度变量或 `workspace/session-stop` 事件；slots（`sidebar.right.pane.tab`、`sidebar.right.tab.document.actions`、`conversation.input.dock`、`settings.section` 等）与 `sidebarRight.openTab/openResource`、`workspaceRoot`、`workspaceChanges.summary` 契约在 0.4 保持兼容，已由类型检查与 DOM 测试覆盖。
+
+### 测试 Tests
+
+- 新增 `test/dom/remote-host.test.tsx`（4 例）：远程执行主机 Panel 的 list/search/行目标/预览地址/内容搜索降级，远程文档预览动作隐藏编辑并从目标主机读取，远程右键菜单动作与本地对照，`@` 触发源按主机搜索。
+- 新增 `test/compat.test.ts`（6 例）：0.21.8 版本、`engines.dsh`、`cordis ~4.3.0`、`dsh-*` 0.4.0-rc.1、`dsh.client.inject` 与 README/CHANGELOG 兼容声明。
+- 更新 `test/remote.test.ts`（默认环境主目录根推导、旧 `Workspace.path` 不再授权、单个环境异常隔离）、`test/platform.test.ts`（六个 RPC 的 `location`/`hostId` 契约与旧调用迁移）、`test/wiring.test.ts`（`remote:` 键与旧键缺席）、DOM harness 与相关测试替身。
+
+### 验证 Verification
+
+- 环境：Node 24.22.3 / pnpm 11.28.5。`pnpm install --registry=https://registry.npmmirror.com` 成功（新增 `@deepseek-ai/dsh-client-input-trigger`，14 个 `@deepseek-ai/dsh-*` devDeps 与 `@deepseek-ai/cordis` 均解析到 `0.4.0-rc.1` / `4.3.0`；`pnpm-lock.yaml` 中 193 处 `0.4.0-rc.1`、0 处 `0.3.0-rc.5`）；随后 `pnpm install --frozen-lockfile --registry=...` 返回 `Already up to date`。
+- `pnpm typecheck` 通过（`tsc --noEmit` 无错误）。
+- `pnpm test`：**39 个测试文件 / 439 例全部通过**（node + jsdom 两个项目；0.21.7 基线 429 例，新增 10 例：`test/dom/remote-host.test.tsx` 4 例 + `test/compat.test.ts` 6 例）。
+- `pnpm build` 通过：`lib/index.js` 48.10 kB、`lib/client.js` 295.54 kB，`lib/types/**` 重新生成（`WorkspaceLocation` / `WorkspaceTarget` / `WorkspaceRegistryLike` 的声明同步）。
+- `pnpm smoke` 通过：真 Chrome 11/11（`tools/screenshot` harness 已按 0.4 `WorkspaceLocation` 更新，列表/读取/搜索均传 `{ path, hostId? }`）。
+- `git diff --check` 退出码 0；`git status --short` 仅包含本次预期改动 + 预先存在且未触碰的 untracked `dsh-swarm-preset/`。
+- 静态核对 `@deepseek-ai/dsh-web-app@0.4.0-rc.1` 的 `cordis.patch.yml`：标准 Web 组合已包含 `client-input-trigger`、`ui-input-trigger`，并在 `ui-commands` 之前包含 `client-commands` 行；本包的 `dsh.client.inject` 只补列新触发服务包，不复制组合行。
+- **验证边界**：已在隔离的 DSH 0.4.0-rc.1 测试 profile 中完成插件装载验证（`listBundles`/`listPlugins` 显示 `enabled` + `fiberPhase: active`）；真实远程执行主机（SSH/exec host）上的 `workspaceFiles` 授权与预览、以及 `client-commands` 在自定义组合中的装载仍需在真实远程会话/自定义组合中复验。本地 profile/桌面未改动。
+
 ## 0.21.7 (2026-12-25)
 
 **适配 DSH 0.3.0-rc.5。** 13 个 `@deepseek-ai/dsh-*` 平台 devDependencies 由 0.3.0-rc.4 对齐到 0.3.0-rc.5；核对 rc.4→rc.5 的实际发布包后确认本插件用到的 API、事件、槽位、客户端注入与 Typert Remote 契约无变化，无功能改动，仅版本、依赖与文档更新。

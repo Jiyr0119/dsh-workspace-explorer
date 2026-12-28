@@ -5,6 +5,9 @@
  * `@deepseek-ai/dsh-api-workspace-files`):以 **Session 身份** 寻址工作区,
  * 根目录由宿主按会话工作区解析,客户端无法指定任意绝对路径根;
  * 同时支持分页读、二进制读、按名/路径搜索,以及目录/文件变化流。
+ * 0.4 起六个 RPC 的第二个参数固定为 `WorkspaceLocation`(`{ path, hostId? }`):
+ * 本机省略 `hostId`,远程执行主机由 Session 绑定的 `workingDirectoryHost` 决定并随
+ * 每次调用发送;`path` 必须是目标主机上的绝对路径。
  *
  * 本模块把它包成面板需要的最小面:
  * - 只做结构适配,不 import 任何运行时模块(类型全部 `import type`,构建期擦除);
@@ -19,7 +22,7 @@
  *
  * @module @deepseek-ai/dsh-workspace-explorer/client/platform
  */
-import type { WorkspaceByteReadOptions, WorkspaceDirectoryListing, WorkspaceFileBytes, WorkspaceFileSearchRequest, WorkspaceFileSearchResult, WorkspaceFileStat, WorkspaceFileText, WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-api-workspace-files/types';
+import type { WorkspaceByteReadOptions, WorkspaceDirectoryListing, WorkspaceFileBytes, WorkspaceFileRange, WorkspaceFileSearchRequest, WorkspaceFileSearchResult, WorkspaceFileStat, WorkspaceFileText, WorkspaceFileWatchFrame, WorkspaceLocation } from '@deepseek-ai/dsh-api-workspace-files/types';
 /** Remote 失败的结构子集(`RemoteError` 的公开字段)。 */
 export interface RemoteFailureLike {
     readonly code: string;
@@ -33,21 +36,36 @@ export type RemoteResultLike<T> = {
     readonly ok: false;
     readonly error: RemoteFailureLike;
 };
+/**
+ * 一次平台 `workspaceFiles` 调用要寻址的 Session 与可选执行主机。
+ *
+ * DSH 0.4 起六个 RPC 都接收 `(sessionId, location: { path, hostId? }, ...)`:
+ * 本机 Session 省略 `hostId`;远程执行主机必须带上从 Session 绑定读到的
+ * `workingDirectoryHost.id`,否则 Host 会把请求当成对本地主机的访问而拒绝。
+ */
+export interface WorkspaceTarget {
+    readonly sessionId: string;
+    /** 非本机执行主机标识;本机 Session 省略。 */
+    readonly hostId?: string;
+}
+/**
+ * 把绝对路径与可选执行主机编码成平台的 `WorkspaceLocation`。
+ * @param path - 绝对路径(平台要求);`readBytes` 的 `baseFile` 场景除外,本插件始终传绝对路径。
+ * @param hostId - 非本机执行主机标识;省略/空串表示本机。
+ */
+export declare function locationFor(path: string, hostId?: string): WorkspaceLocation;
 /** 平台 `workspaceFiles` 命名空间的结构子集(SessionId 按普通字符串传递)。 */
 export interface WorkspaceFilesFace {
-    list(sessionId: string, path: string, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceDirectoryListing>>;
-    read(sessionId: string, path: string, range: {
-        offset?: number;
-        limit?: number;
-    }, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileText>>;
+    list(sessionId: string, location: WorkspaceLocation, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceDirectoryListing>>;
+    read(sessionId: string, location: WorkspaceLocation, range: WorkspaceFileRange, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileText>>;
     /**
      * 二进制读(0.2.2 生成产物里的 `readBytes`):拖拽真附件时取原始字节。
      * 旧组合可能没有该方法,调用方必须 feature-detect。
      */
-    readBytes?(sessionId: string, path: string, options: WorkspaceByteReadOptions, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileBytes>>;
-    stat(sessionId: string, path: string, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileStat>>;
-    search(sessionId: string, request: WorkspaceFileSearchRequest, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileSearchResult>>;
-    changes(sessionId: string, path: string, signal?: AbortSignal): AsyncIterable<WorkspaceFileWatchFrame>;
+    readBytes?(sessionId: string, location: WorkspaceLocation, options: WorkspaceByteReadOptions, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileBytes>>;
+    stat(sessionId: string, location: WorkspaceLocation, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileStat>>;
+    search(sessionId: string, location: WorkspaceLocation, request: WorkspaceFileSearchRequest, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileSearchResult>>;
+    changes(sessionId: string, location: WorkspaceLocation, signal?: AbortSignal): AsyncIterable<WorkspaceFileWatchFrame>;
 }
 /** 一次二进制读的结果(面板侧结构子集)。 */
 export interface PlatformBytes {
@@ -122,9 +140,11 @@ export declare function joinPages(pages: readonly WorkspaceFileText[], maxBytes:
 export declare function isNotTextCode(code: string): boolean;
 /**
  * 列一个目录。
- * @param path 绝对路径或工作区相对路径;平台面按 Session 工作区解析。
+ * @param target - Session 与可选执行主机。
+ * @param root - 面板当前根目录(绝对路径)。
+ * @param rel - 根内相对路径;空串表示根自身。
  */
-export declare function remoteList(sessionId: string, root: string, rel: string, signal?: AbortSignal, ignore?: readonly string[]): Promise<{
+export declare function remoteList(target: WorkspaceTarget, root: string, rel: string, signal?: AbortSignal, ignore?: readonly string[]): Promise<{
     ok: true;
     entries: PlatformEntry[];
     truncated: boolean;
@@ -158,7 +178,7 @@ export declare const WHOLE_TEXT_CHANGED_CODE = "workspace-file/changed";
  * 「平台拒绝(超限/非文本/取消)」——后者绝不能拿半份内容当全文。
  * @returns 全文文本 + 版本/大小,或结构化失败。
  */
-export declare function remoteWholeText(sessionId: string, absPath: string, maxBytes: number, signal?: AbortSignal): Promise<WholeTextResult | PlatformFailure>;
+export declare function remoteWholeText(target: WorkspaceTarget, absPath: string, maxBytes: number, signal?: AbortSignal): Promise<WholeTextResult | PlatformFailure>;
 /**
  * 读一个文件的原始字节(拖拽真附件用)。
  *
@@ -167,9 +187,9 @@ export declare function remoteWholeText(sessionId: string, absPath: string, maxB
  * 平台面不可用 / 该组合没有 `readBytes` 时返回 `no-remote`,调用方退回
  * `@引用` 文本(0.14 行为)。
  */
-export declare function remoteReadBytes(sessionId: string, absPath: string, maxBytes: number, signal?: AbortSignal): Promise<PlatformBytes | PlatformFailure>;
+export declare function remoteReadBytes(target: WorkspaceTarget, absPath: string, maxBytes: number, signal?: AbortSignal): Promise<PlatformBytes | PlatformFailure>;
 /** 按名称/路径搜索工作区条目(平台面走 ripgrep,支持 .gitignore 与排除规则)。 */
-export declare function remoteSearchNames(sessionId: string, query: string, options?: {
+export declare function remoteSearchNames(target: WorkspaceTarget, root: string, query: string, options?: {
     excludedPaths?: readonly string[];
     includeHidden?: boolean;
     respectGitignore?: boolean;
@@ -189,7 +209,7 @@ export declare function remoteSearchNames(sessionId: string, query: string, opti
  * 被删除)不再重连。全部失败后静默结束,调用方仍保留手动刷新能力。
  * @returns `ready` 到达后每次失效产出一个 `change`。
  */
-export declare function remoteWatch(sessionId: string, absPath: string, signal: AbortSignal): AsyncGenerator<'ready' | 'change', void, void>;
+export declare function remoteWatch(target: WorkspaceTarget, absPath: string, signal: AbortSignal): AsyncGenerator<'ready' | 'change', void, void>;
 /** 本插件贡献的 Remote 命名空间名(与 Host 侧 `EXPLORER_NAMESPACE` 一致)。 */
 export declare const EXPLORER_NAMESPACE = "workspaceExplorer";
 /** Host `write` 的请求形状。 */

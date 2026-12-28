@@ -110,17 +110,27 @@
     return { ok: false, error: { code: code, message: code } }
   }
 
+  /**
+   * DSH 0.4 workspaceFiles methods take a WorkspaceLocation ({ path, hostId? })
+   * rather than a bare path. Accept both spellings so the static harness keeps
+   * working with fixtures written against either release.
+   */
+  function locationPath(location) {
+    return typeof location === 'string' ? location : String(location && location.path)
+  }
+
   /** `ctx.remote.workspaceFiles` (official platform face). */
   function makeWorkspaceFilesFace() {
     return {
-      list: function (sessionId, path) {
-        var abs = String(path).replace(/\/+$/, '')
+      list: function (sessionId, location) {
+        var abs = locationPath(location).replace(/\/+$/, '')
         var entries = F.listings[abs]
         if (entries === undefined) return Promise.resolve(remoteFailure('workspace-file/not-found'))
         var rel = abs === F.root ? '' : abs.slice(F.root.length + 1)
         return Promise.resolve({ ok: true, value: { path: rel, entries: entries, truncated: false } })
       },
-      read: function (sessionId, absPath) {
+      read: function (sessionId, location) {
+        var absPath = locationPath(location)
         var rel = String(absPath).indexOf(F.root + '/') === 0 ? String(absPath).slice(F.root.length + 1) : ''
         var text = F.files[rel]
         if (typeof text !== 'string') return Promise.resolve(remoteFailure('workspace-file/not-found'))
@@ -140,7 +150,7 @@
       stat: function () {
         return Promise.resolve(remoteFailure('workspace-file/not-found'))
       },
-      search: function (sessionId, request) {
+      search: function (sessionId, location, request) {
         var matches = F.nameSearch[request.query] || []
         return Promise.resolve({ ok: true, value: { matches: matches, truncated: false, incomplete: false } })
       },

@@ -103,11 +103,20 @@ export interface ContentSearchRequest {
     /** 当前 Session id:用于把该 Session 的 cwd 加入允许根目录。 */
     sessionId?: string;
 }
-/** 宿主工作区注册表的结构子集(`ctx.workspaceRegistry`)。 */
+/**
+ * 宿主工作区注册表的结构子集(`ctx.workspaceRegistry`,DSH 0.4+)。
+ *
+ * 0.4 起 `Workspace.path` 不再存在:工作区拥有一个环境,默认环境的主目录才是
+ * 它的目录,由 `environments.mainDirectory(workspace.defaultEnvironmentId)` 读出
+ * (见升级指南 workspace-environment)。
+ */
 export interface WorkspaceRegistryLike {
     list(): ReadonlyArray<{
-        path: string;
+        readonly defaultEnvironmentId: string;
     }>;
+    readonly environments: {
+        mainDirectory(id: string): string;
+    };
 }
 /** `workspaceChanges.summary()` 里的一行(结构子集,只保留客户端需要的字段)。 */
 export interface WorkspaceChangedFileLike {

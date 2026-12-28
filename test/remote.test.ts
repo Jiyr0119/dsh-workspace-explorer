@@ -411,13 +411,28 @@ describe('write edge cases', () => {
 })
 
 describe('service-level gating', () => {
-  it('derives allowed roots from the workspace registry, sandbox root and session cwd', async () => {
+  it('derives allowed roots from the workspace default environments, sandbox root and session cwd', async () => {
     const registryRoot = await workspace()
     const sandboxRoot = await workspace()
     const sessionRoot = await workspace()
     const sid = 'session-1'
     try {
-      const registry: WorkspaceRegistryLike = { list: () => [{ path: registryRoot }] }
+      // 0.4:Workspace.path 已移除;目录由默认环境的 mainDirectory 给出。
+      const mainDirectoryCalls: string[] = []
+      const registry: WorkspaceRegistryLike = {
+        list: () => [
+          { defaultEnvironmentId: 'env-1' },
+          // 单个环境缺失/异常不应把其它工作区的根一起丢掉。
+          { defaultEnvironmentId: 'env-missing' },
+        ],
+        environments: {
+          mainDirectory: (id: string): string => {
+            mainDirectoryCalls.push(id)
+            if (id !== 'env-1') throw new Error('unknown environment')
+            return registryRoot
+          },
+        },
+      }
       const { service } = serviceWith({
         workspaceRegistry: registry,
         sandboxPolicy: { workspaceRoot: sandboxRoot },
@@ -437,10 +452,36 @@ describe('service-level gating', () => {
       // Session 未提供时,Session cwd 不参与允许列表
       await expect(service.write({ root: sessionRoot, rel: 'b.txt', content: 'x', sessionId: 'other' }, signal))
         .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+      // 每次解析允许根都会重新读取默认环境(不缓存目录,环境变更即时生效)。
+      expect(mainDirectoryCalls).toEqual(expect.arrayContaining(['env-1', 'env-missing']))
     } finally {
       await rm(registryRoot, { recursive: true, force: true })
       await rm(sandboxRoot, { recursive: true, force: true })
       await rm(sessionRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('does not treat a removed legacy Workspace.path (or a missing environments store) as an allowed root', async () => {
+    const legacyRoot = await workspace()
+    try {
+      const legacy = {
+        list: () => [{ path: legacyRoot }],
+        environments: {
+          mainDirectory: (): string => { throw new Error('no default environment') },
+        },
+      } as unknown as WorkspaceRegistryLike
+      const first = serviceWith({ workspaceRegistry: legacy }).service
+      await expect(first.write({ root: legacyRoot, rel: 'a.txt', content: 'x' }, new AbortController().signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+
+      const noEnvironments = {
+        list: () => [{ defaultEnvironmentId: 'env-1' }],
+      } as unknown as WorkspaceRegistryLike
+      const second = serviceWith({ workspaceRegistry: noEnvironments }).service
+      await expect(second.write({ root: legacyRoot, rel: 'a.txt', content: 'x' }, new AbortController().signal))
+        .rejects.toMatchObject({ code: 'workspace-explorer/root-not-allowed' })
+    } finally {
+      await rm(legacyRoot, { recursive: true, force: true })
     }
   })
 

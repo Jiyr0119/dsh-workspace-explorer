@@ -8,7 +8,7 @@
  * 浏览器 bundle(src/client/index.tsx → lib/client.js,__ModuleLoader__ 格式)。
  */
 import { Component, useCallback, useEffect, useId, useRef, useState } from 'react'
-import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { InputTriggerSource } from '@deepseek-ai/dsh-client-input-trigger/client'
 import styles from './panel.module.css'
 import { basename, extOf, fmtSize } from './format'
 import {
@@ -28,7 +28,7 @@ import { registerSlot } from './slots'
 import type { EffectScopeLike, SlotsLike } from './slots'
 import type {
   ExplorerChangesPayload, ExplorerRemoteLike, FileDragFace, PreparedFileDrag, SearchHit,
-  WorkspaceFilesFace,
+  WorkspaceFilesFace, WorkspaceTarget,
 } from './platform'
 
 const MARKER = 'application/x-dsh-ws-file'
@@ -121,24 +121,103 @@ interface HostObservableLike<T> {
   getSnapshot(): T
   subscribe(fn: () => void): () => void
 }
-/** sessions.list 句柄(0.2.0 快照 = ids/byId/phase/projectionsBySession,已无 current)。 */
+/** sessions.list 的一行(0.4 起可选带 summary 投影值;`workingDirectoryHost` 不在列表行里)。 */
+interface SessionRowLike {
+  cwd?: string
+  projectionValues?: { readonly workingDirectory?: unknown }
+}
+/** sessions.list 句柄(快照 = ids/byId/phase/projectionsBySession,已无 current)。 */
 interface SessionListLike {
   subscribe(fn: () => void): () => void
-  getSnapshot(): { byId?: Record<string, { cwd?: string }> }
+  getSnapshot(): { byId?: Record<string, SessionRowLike> }
 }
-/** apply() 注入成功后保存,供 @ 触发源按 sessionId 兜底查 cwd。 */
+/** apply() 注入成功后保存,供 @ 触发源按 sessionId 兜底查执行目录。 */
 let sessionsList: SessionListLike | null = null
 /** 当前会话 id 读取器(uiSession.adapter.current 的 StandardSourceBinding.key)。 */
 let readCurrentSessionId: (() => string | undefined) | null = null
+/** `workingDirectoryHost` 投影(0.4):非本机会话的执行主机与目录;本机为 null/undefined。 */
+interface WorkingDirectoryHostLike {
+  readonly id: string
+  readonly cwd: string
+}
+/** 当前 Session 的执行目标:执行目录 + 可选的非本机执行主机 id。 */
+interface SessionExecTarget {
+  readonly cwd: string
+  readonly hostId?: string
+}
+/** Host 侧 Session 投影面(结构子集;只读 Session 已打开后才有值)。 */
+interface SessionFaceLike {
+  readonly projections?: { faceOf(key: string): { getSnapshot(): unknown } }
+  workingDirectory?(): string | undefined
+  executionWorkingDirectory?(): string | undefined
+  getSnapshot?(): { readonly cwd?: string }
+}
 /** sessions 服务的事件面(0.15:「本轮改动」订阅 workspace/changes 事件)。 */
 interface SessionEventSourceLike {
   getSnapshot(): { readonly entries?: readonly SessionEventEntryLike[] }
   subscribe(fn: () => void): () => void
 }
 interface SessionsEventsLike {
-  binding?(id: string): { readonly eventSource?: SessionEventSourceLike } | undefined
+  binding?(id: string): {
+    readonly eventSource?: SessionEventSourceLike
+    readonly session?: SessionFaceLike
+  } | undefined
 }
 let sessionsEvents: SessionsEventsLike | null = null
+
+/** 从不可信投影值里读出 `workingDirectoryHost`(`{ id, cwd }`,0.4 执行主机)。 */
+function workingDirectoryHostOf(value: unknown): WorkingDirectoryHostLike | null {
+  if (value === null || typeof value !== 'object') return null
+  const id = (value as { id?: unknown }).id
+  const cwd = (value as { cwd?: unknown }).cwd
+  return typeof id === 'string' && id !== '' && typeof cwd === 'string' && cwd !== ''
+    ? { id, cwd }
+    : null
+}
+
+/**
+ * 读一个 Session 的执行目标(0.4)。
+ *
+ * `workingDirectoryHost` 只在已打开的 Session 上提供,列表行没有该投影;因此先读
+ * `sessions.binding(id).session` 的投影/执行目录,再退回列表行(本地目录)。
+ * 绑定尚未就绪时返回 null,不缓存任何结果。
+ */
+function executionTargetFromBinding(sessionId: string): SessionExecTarget | null {
+  let binding: ReturnType<NonNullable<SessionsEventsLike['binding']>> | undefined
+  try {
+    binding = sessionsEvents?.binding?.(sessionId)
+  } catch {
+    binding = undefined
+  }
+  const session = binding?.session
+  if (session !== undefined) {
+    try {
+      const host = workingDirectoryHostOf(session.projections?.faceOf('workingDirectoryHost')?.getSnapshot())
+      if (host !== null) return { cwd: host.cwd, hostId: host.id }
+      const projected = session.projections?.faceOf('workingDirectory')?.getSnapshot()
+      const local = typeof projected === 'string' && projected !== ''
+        ? projected
+        : session.executionWorkingDirectory?.() ?? session.workingDirectory?.() ?? session.getSnapshot?.().cwd
+      if (typeof local === 'string' && local !== '') return { cwd: local }
+    } catch {
+      // 投影暂不可读:退回列表行。
+    }
+  }
+  const row = sessionsList?.getSnapshot()?.byId?.[sessionId]
+  if (row !== undefined) {
+    const projected = row.projectionValues?.workingDirectory
+    const cwd = typeof projected === 'string' && projected !== '' ? projected : row.cwd
+    if (typeof cwd === 'string' && cwd !== '') return { cwd }
+  }
+  return null
+}
+
+/** 构造平台 `workspaceFiles` 调用目标:本机省略 hostId,远程执行主机带上它。 */
+function workspaceTarget(sessionId: string, hostId?: string | null): WorkspaceTarget {
+  return hostId === undefined || hostId === null || hostId === ''
+    ? { sessionId }
+    : { sessionId, hostId }
+}
 /** sessions 服务就绪(或重新挂载)时通知面板重挂事件订阅。 */
 const sessionsReadyListeners = new Set<() => void>()
 const notifySessionsReady = (): void => { for (const fn of sessionsReadyListeners) fn() }
@@ -212,12 +291,16 @@ const setNativeTabEnabled = (v: boolean): void => {
 const subscribeNativeTab = (fn: () => void): (() => void) => { nativeTabListeners.add(fn); return () => { nativeTabListeners.delete(fn) } }
 /** 面板是否走原生 tab(注册成功且没有被迫降级)。 */
 const useNativeTab = (): boolean => nativeTabEnabled && !overlayForced
-/** 构造文件资源地址(镜像 DSH 的 fileAddressFor/sessionFileAddress 编码约定)。 */
+/**
+ * 构造文件资源地址(镜像 DSH 0.4 的 `sessionFileAddress` 编码约定):
+ * 远程执行主机以 `?host=<hostId>` 选中;本机省略该参数。
+ */
 const FILE_ADDRESS_PREFIX = 'dsh-resource://file/'
 const encodeSeg = (s: string): string => encodeURIComponent(s).replace(/%3A/gi, ':')
-const fileAddressFor = (sessionId: string, path: string): string => {
+const fileAddressFor = (sessionId: string, path: string, hostId?: string): string => {
   const normalized = path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
-  return `${FILE_ADDRESS_PREFIX}session/${encodeSeg(sessionId)}/${normalized.split('/').map(encodeSeg).join('/')}`
+  const query = hostId !== undefined && hostId !== '' ? `?host=${encodeURIComponent(hostId)}` : ''
+  return `${FILE_ADDRESS_PREFIX}session/${encodeSeg(sessionId)}/${normalized.split('/').map(encodeSeg).join('/')}${query}`
 }
 
 // ---------- 图标 ----------
@@ -532,22 +615,28 @@ function getEffectiveRoot(): string | null {
  * 平台工作区文件面是否可用于该根目录。
  *
  * 只有「面板根 === 当前会话工作区」时才走官方 Remote:`list`/`search` 以会话
- * 工作区为界;返回 null 表示该根目录没有可用的平台面。
+ * 工作区为界;返回 null 表示该根目录没有可用的平台面。0.4 的远程执行主机以
+ * `workingDirectoryHost` 的 `cwd` 为执行目录,并在每次 RPC 的 location 里带
+ * `hostId`;本机 Session 省略它。
  */
 function platformScope(
   root: string | null,
   explicitSessionId?: string | null,
   explicitCwd?: string | null,
-): { sessionId: string; root: string } | null {
+  explicitHostId?: string,
+): (WorkspaceTarget & { readonly root: string }) | null {
   if (root === null || workspaceFilesFace() === null) return null
   const sessionId = explicitSessionId ?? readCurrentSessionId?.()
   if (sessionId === undefined || sessionId === null) return null
   // 会话 cwd 未知时一律不用平台面:平台 list/search 以会话工作区为界,
   // 根目录不确定就可能返回「别的工作区」的结果(尤其是没有 path 参数的 search)。
   const cwd = explicitCwd === undefined ? activeCwd : explicitCwd
-  if (cwd === null) return null
+  if (cwd === null || cwd === undefined) return null
   if (normalizeRoot(root) !== normalizeRoot(cwd)) return null
-  return { sessionId, root }
+  return {
+    sessionId, root,
+    ...(explicitHostId === undefined || explicitHostId === '' ? {} : { hostId: explicitHostId }),
+  }
 }
 
 /**
@@ -588,10 +677,11 @@ function refTextFor(path: string, kind: 'file' | 'directory'): string {
 
 /**
  * 右键菜单 / 预览头部共用的「插入内容」:读整个文件(平台面,预算内必须证明是全文)。
+ * 目标文件在远程执行主机上时带 `hostId`,让 `workspaceFiles.read` 从该主机读取。
  */
-async function readWholeForMenu(sessionId: string, path: string, maxBytes: number): Promise<string> {
+async function readWholeForMenu(sessionId: string, path: string, maxBytes: number, hostId?: string): Promise<string> {
   if (workspaceFilesFace() === null) throw new Error('no-remote')
-  const result = await remoteWholeText(sessionId, path, maxBytes)
+  const result = await remoteWholeText(workspaceTarget(sessionId, hostId), path, maxBytes)
   if (!result.ok) throw new Error(result.error)
   return result.text
 }
@@ -606,13 +696,14 @@ async function readWholeForMenu(sessionId: string, path: string, maxBytes: numbe
  * @param sessionId - 目标 Session(资源地址里带 Session 身份)。
  * @param path - 文件绝对路径。
  * @param line - 可选跳转行号(内容搜索命中)。
+ * @param hostId - 非本机执行主机 id;本机省略。远程目标编码为 `?host=<hostId>`。
  * @returns 是否已把打开请求交给平台(右侧栏不可用/调用失败时为 false)。
  */
-function openInPlatformPreview(sessionId: string, path: string, line?: number): boolean {
+function openInPlatformPreview(sessionId: string, path: string, line?: number, hostId?: string): boolean {
   if (sidebarRightSvc === null) return false
   try {
     sidebarRightSvc.openResource(
-      fileAddressFor(sessionId, path),
+      fileAddressFor(sessionId, path, hostId),
       line === undefined ? undefined : { params: { line } },
     )
     return true
@@ -624,8 +715,10 @@ function openInPlatformPreview(sessionId: string, path: string, line?: number): 
 /**
  * 编辑器可用的候选写根:面板根(若面板挂载)/ 该 Session 的 cwd / 当前会话 cwd。
  * Host `write` 只允许这些根之下的路径,编辑器据此把绝对路径换算成 `{root, rel}`。
+ * 远程执行主机的文件不在本机 Host 的写入范围内,直接不提供候选根(调用方也会隐藏编辑入口)。
  */
-function writeRootCandidates(sessionId?: string): string[] {
+function writeRootCandidates(sessionId?: string, hostId?: string): string[] {
+  if (hostId !== undefined && hostId !== '') return []
   const roots: string[] = []
   const push = (value: string | null | undefined): void => {
     if (typeof value !== 'string') return
@@ -634,7 +727,15 @@ function writeRootCandidates(sessionId?: string): string[] {
     roots.push(trimmed)
   }
   push(activeWorkspaceRoot)
-  if (sessionId !== undefined && sessionId !== '') push(sessionsList?.getSnapshot()?.byId?.[sessionId]?.cwd)
+  if (sessionId !== undefined && sessionId !== '') {
+    const exec = executionTargetFromBinding(sessionId)
+    if (exec !== null) {
+      // 远程执行主机的目录不在本机 Host 的写入范围内:不放进本地写根候选。
+      if (exec.hostId === undefined) push(exec.cwd)
+    } else {
+      push(sessionsList?.getSnapshot()?.byId?.[sessionId]?.cwd)
+    }
+  }
   push(activeCwd)
   push(sessionsCwdRoot)
   return roots
@@ -646,12 +747,18 @@ interface DocumentActionsProps {
   absolutePath?: string
   /** 该预览 tab 所属 Session(session 作用域标准 prop)。 */
   sessionId?: string
+  /** 非本机执行主机 id(0.4 owner 提供);本机省略。 */
+  hostId?: string
 }
 
 /**
  * 平台文档预览头部的两个动作(0.17 项 C):
  * - 插入内容:整文件读取后经输入桥插入 composer(平台不提供);
  * - 编辑:打开本插件自己的编辑对话框(平台没有编辑/保存路径)。
+ *
+ * 0.4 起预览可能来自远程执行主机:`absolutePath` 是该主机上的路径(owner 同时给出
+ * `hostId`)。插入内容经 `workspaceFiles.read` 从目标主机读取;编辑走本插件 Host 的
+ * 本地写入服务,不能写远程主机,因此远程预览隐藏编辑入口(只读/插入仍可用)。
  *
  * 通过 `ctx.slots.inject('sidebar.right.tab.document.actions', ...)` 注册,只有在
  * 平台声明该 list slot 时才出现;session 作用域保证拿到 `sessionId`,owner 给出
@@ -670,13 +777,15 @@ export function DocumentActions(props: DocumentActionsProps): React.ReactNode {
   const absolutePath = props.absolutePath
   if (typeof absolutePath !== 'string' || absolutePath === '') return null
   const sessionId = props.sessionId ?? readCurrentSessionId?.()
+  const hostId = props.hostId !== undefined && props.hostId !== '' ? props.hostId : undefined
+  const localHostOnly = hostId === undefined
   /** 插入内容:平台文档预览只负责显示,插入仍走本插件的输入桥。 */
   const insertContent = async (): Promise<void> => {
     if (busy) return
     if (sessionId === undefined) { flash(tr('preview.noSession')); return }
     setBusy(true)
     try {
-      const text = await readWholeForMenu(sessionId, absolutePath, INSERT_MAX_BYTES)
+      const text = await readWholeForMenu(sessionId, absolutePath, INSERT_MAX_BYTES, hostId)
       const bridge = getBridge()
       if (bridge === null) { flash(tr('menu.insertFail')); return }
       bridge.insert(text)
@@ -689,7 +798,7 @@ export function DocumentActions(props: DocumentActionsProps): React.ReactNode {
   /** 编辑:交给全局 EditorHost(平台没有编辑/保存能力)。 */
   const edit = (): void => {
     if (sessionId === undefined) { flash(tr('preview.noSession')); return }
-    openEditor({ sessionId, absolutePath, roots: writeRootCandidates(sessionId) })
+    openEditor({ sessionId, absolutePath, roots: writeRootCandidates(sessionId, hostId) })
   }
   return (
     <div className={C('dshwe-docactions')} role="group" aria-label={tr('editor.actions')}>
@@ -698,9 +807,11 @@ export function DocumentActions(props: DocumentActionsProps): React.ReactNode {
         title={tr('btn.content.tip')} onClick={() => void insertContent()}>
         {tr('btn.content')}
       </button>
-      <button type="button" className={C('dshwe-prevbtn')} title={tr('edit')} onClick={edit}>
-        {tr('edit')}
-      </button>
+      {localHostOnly ? (
+        <button type="button" className={C('dshwe-prevbtn')} title={tr('edit')} onClick={edit}>
+          {tr('edit')}
+        </button>
+      ) : null}
     </div>
   )
 }
@@ -824,6 +935,10 @@ function SettingsView() {
 export function Panel(props: {
   useWorkspaces: (selector: (s: unknown) => unknown) => unknown
   useSessions: (selector: (s: unknown) => unknown) => unknown
+  /** 0.4 session-scope 标准 prop:`workingDirectoryHost` / `workingDirectory` 投影。 */
+  useProjection?: (key: string) => unknown
+  /** 0.4 session-scope 标准 prop:当前 Session 生命周期快照。 */
+  useSession?: (selector: (s: unknown) => unknown) => unknown
   onDraggingChange: (v: 'file' | 'dir' | 'attach' | null) => void
   /** 平台菜单绑定(GlobalStandardProps 注入;旧组合没有则退化为无右键菜单)。 */
   useContextMenu?: UseContextMenuLike
@@ -837,15 +952,35 @@ export function Panel(props: {
   // 平台菜单绑定只取一次(它是普通闭包,不是 React hook;放在这里也符合 hooks 规则)
   const menuBindings = props.useContextMenu?.()
   const wsState = props.useWorkspaces((s: unknown) => s) as { items?: Array<{ workspaceId: string; path: string; title: string }>; recentWorkspaceId?: string; state?: string }
-  // 0.2.0 起 useSessions 快照已无 current 字段:保留订阅用于会话列表变化时重渲染,
-  // 当前会话的 cwd 由 apply() 写入 activeCwd,tab 形态则直接取该 Session 的 cwd。
-  const sessionCwd = props.useSessions(
-    (s: unknown) => (s as { byId?: Record<string, { cwd?: string | null }> }).byId?.[sessionId as string]?.cwd ?? null,
+  // 0.4:执行目录与执行主机由 Session 投影/绑定决定(`workingDirectoryHost` 只在已打开的
+  // Session 上提供,列表行没有该投影)。本机 Session 没有 hostId,仍退回列表行 cwd /
+  // apply() 写入的 activeCwd。
+  const projectedHost = workingDirectoryHostOf(props.useProjection?.('workingDirectoryHost'))
+  const projectedWorkingDirectory = props.useProjection?.('workingDirectory')
+  const sessionSnapshotCwd = props.useSession?.(
+    (s: unknown) => (s as { cwd?: string } | undefined)?.cwd ?? null,
   ) as string | null | undefined
+  const bindingTarget = sessionId === undefined ? null : executionTargetFromBinding(sessionId)
+  const execHost = projectedHost
+    ?? (bindingTarget?.hostId === undefined ? null : { id: bindingTarget.hostId, cwd: bindingTarget.cwd })
+  const hostId = execHost?.id
+  const remoteExecution = hostId !== undefined
+  // 列表行的 cwd 是本地项目目录;投影值可能已随 Host 的 workspace-root/change 更新,
+  // 两者都只作为本机执行目录的兜底。
+  const sessionCwd = props.useSessions((s: unknown) => {
+    const row = (s as { byId?: Record<string, SessionRowLike> }).byId?.[sessionId ?? '']
+    const projected = row?.projectionValues?.workingDirectory
+    return typeof projected === 'string' && projected !== '' ? projected : (row?.cwd ?? null)
+  }) as string | null | undefined
   const workspaces = wsState.items ?? []
   const [cwd, setCwd] = useState<string | undefined>(activeCwd ?? undefined)
   useEffect(() => subscribeCwd((c) => setCwd(c ?? undefined)), [])
-  const effectiveCwd = (sessionCwd ?? cwd ?? null) as string | null
+  const effectiveCwd = (execHost?.cwd
+    ?? (typeof projectedWorkingDirectory === 'string' && projectedWorkingDirectory !== '' ? projectedWorkingDirectory : null)
+    ?? (typeof sessionSnapshotCwd === 'string' && sessionSnapshotCwd !== '' ? sessionSnapshotCwd : null)
+    ?? sessionCwd
+    ?? cwd
+    ?? null) as string | null
 
   // 每个 Session 一份 UI 快照(根目录 / 展开项 / 搜索词 / tab 页):
   // 只在挂载时读一次;写入由下方的防抖 effect 负责。
@@ -949,7 +1084,7 @@ export function Panel(props: {
       showFlash(tr('preview.unavailable'))
       return
     }
-    if (!openInPlatformPreview(target, entry.path, line)) {
+    if (!openInPlatformPreview(target, entry.path, line, hostId)) {
       showFlash(tr('preview.fail'))
       return
     }
@@ -964,19 +1099,19 @@ export function Panel(props: {
 
   useEffect(() => {
     if (root !== null) return
-    const cand = cwd ?? recentItem?.path ?? firstItem?.path
+    const cand = effectiveCwd ?? recentItem?.path ?? firstItem?.path
     if (cand) setRoot(cand)
-  }, [root, cwd, wsState.state, recentItem, firstItem])
+  }, [root, effectiveCwd, wsState.state, recentItem, firstItem])
 
   // 当前 root 已不在可用工作区/当前目录里(会话 cwd 变化等)时,跟随回退,避免下拉框空白
   const knownRoots = new Set<string>()
-  if (cwd) knownRoots.add(cwd)
+  if (effectiveCwd) knownRoots.add(effectiveCwd)
   for (const w of workspaces) knownRoots.add(w.path)
   useEffect(() => {
     if (root === null || knownRoots.has(root)) return
-    setRoot(cwd ?? workspaces[0]?.path ?? null)
+    setRoot(effectiveCwd ?? workspaces[0]?.path ?? null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, cwd, wsState.items])
+  }, [root, effectiveCwd, wsState.items])
 
   /**
    * 目录加载请求序号(D5):重试/刷新/噪声开关并发时,只接受最后一次请求的
@@ -988,12 +1123,12 @@ export function Panel(props: {
     loadSeq.current.set(rel, seq)
     setDirs((d) => ({ ...d, [rel]: { loading: true, error: null, entries: d[rel]?.entries ?? [], truncated: false } }))
     // 平台工作区文件面(会话工作区 + 平台权限模型)是唯一通道;不可用/被拒绝时如实展示错误。
-    const scope = platformScope(r, sessionId, effectiveCwd)
+    const scope = platformScope(r, sessionId, effectiveCwd, hostId)
     if (scope === null) {
       setDirs((d) => ({ ...d, [rel]: { loading: false, error: loadErrorText('no-remote'), entries: [], truncated: false } }))
       return
     }
-    const remote = await remoteList(scope.sessionId, r, rel, signal, c.hideNoise ? NOISE : [])
+    const remote = await remoteList(scope, r, rel, signal, c.hideNoise ? NOISE : [])
     // 监听/重载被取消(目录被收起或根目录已切换)或已有更新的请求时,不落状态,
     // 避免写入过期错误(重试/刷新竞态,D5)。
     if (signal?.aborted === true || loadSeq.current.get(rel) !== seq) return
@@ -1002,7 +1137,7 @@ export function Panel(props: {
       return
     }
     setDirs((d) => ({ ...d, [rel]: { loading: false, error: loadErrorText(remote.error, remote.code), entries: [], truncated: false } }))
-  }, [sessionId, effectiveCwd, c.hideNoise])
+  }, [sessionId, effectiveCwd, hostId, c.hideNoise])
 
   // 首次渲染且快照指向同一个根目录时保留已展开项,只把它们的目录读回来
   const restoredRef = useRef(false)
@@ -1120,7 +1255,9 @@ export function Panel(props: {
     }
   }, [sessionId])
   useEffect(() => {
-    if (changes === null || sessionId === undefined) return
+    // 「本轮改动」摘要来自 Host 本地 `workspaceChanges` 服务(本地 turn recorder);
+    // 远程执行主机上的文件不在它的记录范围内,跳过取摘要,避免把本地改动挂到主机根下。
+    if (changes === null || sessionId === undefined || remoteExecution) return
     const seq = changes.seq
     const ctl = new AbortController()
     void remoteChangesSummary({ sessionId, seq }, ctl.signal).then((result) => {
@@ -1132,8 +1269,8 @@ export function Panel(props: {
     return () => ctl.abort()
     // 只在 seq 变化时重新取摘要;turn 只是展示用。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [changes?.seq, sessionId])
-  const changeRows = changedRows(changes?.summary ?? null, root)
+  }, [changes?.seq, sessionId, remoteExecution])
+  const changeRows = remoteExecution ? [] : changedRows(changes?.summary ?? null, root)
   /** 「最近打开」的展示行:只保留当前根内的绝对路径,切换工作区后不串根。 */
   const recentItems: WsEntry[] = recentEntries(root, recent).map((entry) => ({
     name: entry.name, type: 'file' as const, path: entry.path, rel: entry.rel, size: null,
@@ -1154,7 +1291,7 @@ export function Panel(props: {
       if (watcher.timer !== null) clearTimeout(watcher.timer)
       watchers.delete(abs)
     }
-    const scope = platformScope(root, sessionId, effectiveCwd)
+    const scope = platformScope(root, sessionId, effectiveCwd, hostId)
     if (scope === null) {
       for (const abs of [...watchers.keys()]) stop(abs)
       return
@@ -1177,7 +1314,7 @@ export function Panel(props: {
       watchers.set(abs, record)
       const rel = abs === base ? '' : abs.slice(base.length + 1)
       void (async () => {
-        for await (const frame of remoteWatch(scope.sessionId, abs, ctl.signal)) {
+        for await (const frame of remoteWatch(scope, abs, ctl.signal)) {
           if (ctl.signal.aborted) return
           if (frame !== 'change') continue
           if (record.timer !== null) clearTimeout(record.timer)
@@ -1228,6 +1365,7 @@ export function Panel(props: {
     const face = currentFileDragFace()
     // readBytes 按绝对路径 + Session 身份读取(允许工作区外的文件),因此这里
     // 只要求有 Session,不要求面板根 === 会话 cwd(工作区下拉切走后仍可拖附件)。
+    // 0.4:远程执行主机还要带 hostId,让读取落在目标主机上。
     const readSessionId = sessionId ?? readCurrentSessionId?.()
     if (mediaType === undefined || face === null || readSessionId === undefined) return
     if (typeof workspaceFilesFace()?.readBytes !== 'function') return
@@ -1237,7 +1375,7 @@ export function Panel(props: {
       key: entry.path, ctl, prepared: null, started: false,
     }
     attachDrag.current = record
-    void remoteReadBytes(readSessionId, entry.path, ATTACH_MAX_BYTES, ctl.signal).then((bytes) => {
+    void remoteReadBytes(workspaceTarget(readSessionId, hostId), entry.path, ATTACH_MAX_BYTES, ctl.signal).then((bytes) => {
       if (!bytes.ok || ctl.signal.aborted || attachDrag.current !== record) return
       // 复制成独立 ArrayBuffer:Blob 不接受 SharedArrayBuffer 视图。
       const buffer = bytes.data.buffer instanceof ArrayBuffer
@@ -1310,7 +1448,7 @@ export function Panel(props: {
       setNameSearchFailed(false)
       return
     }
-    const scope = platformScope(root, sessionId, effectiveCwd)
+    const scope = platformScope(root, sessionId, effectiveCwd, hostId)
     if (scope === null) {
       setSearchFiles([])
       setSearchLoading(false)
@@ -1321,7 +1459,7 @@ export function Panel(props: {
     setSearchLoading(true)
     setNameSearchFailed(false)
     const timer = setTimeout(() => {
-      void remoteSearchNames(scope.sessionId, q, {
+      void remoteSearchNames(scope, root, q, {
         // 与目录树 + 宿主内容搜索保持一致:噪声目录永远不搜(即使树里设置成显示),
         // 隐藏文件永远可搜(树本身不过滤点文件),不按 .gitignore 过滤。
         excludedPaths: NOISE,
@@ -1347,7 +1485,7 @@ export function Panel(props: {
       })
     }, 200)
     return () => { clearTimeout(timer); ctl.abort() }
-  }, [q, root, c.hideNoise, sessionId, effectiveCwd, searchAttempt])
+  }, [q, root, c.hideNoise, sessionId, effectiveCwd, hostId, searchAttempt])
 
   // 内容搜索(Remote `workspaceExplorer.contentSearch`):防抖 300ms,序号丢弃过期响应
   const [contentHits, setContentHits] = useState<SearchHit[]>([])
@@ -1357,6 +1495,15 @@ export function Panel(props: {
   useEffect(() => {
     const seq = ++contentSeq.current
     if (q === '' || !root) {
+      setContentHits([])
+      setContentLoading(false)
+      setContentTruncated(false)
+      setContentSearchFailed(false)
+      return
+    }
+    // 内容搜索走本插件 Host 的本地 ripgrep:远程执行主机的目录不在本机,
+    // 不能用本地搜索冒充目标主机(也不应拿它去撞 Host 的根白名单)。只保留按名搜索。
+    if (remoteExecution) {
       setContentHits([])
       setContentLoading(false)
       setContentTruncated(false)
@@ -1400,7 +1547,7 @@ export function Panel(props: {
       })
     }, 300)
     return () => { clearTimeout(timer); ctl.abort() }
-  }, [q, root, sessionId, searchAttempt])
+  }, [q, root, sessionId, remoteExecution, searchAttempt])
 
   const collectMatches = (rel: string, out: WsEntry[]): void => {
     const data = dirs[rel]
@@ -1453,9 +1600,11 @@ export function Panel(props: {
   const targetFor = (entry: WsEntry, line?: number): MenuTargetLike | null => {
     const sid = sessionId ?? readCurrentSessionId?.()
     if (sid === undefined) return null
+    // 0.4:远程执行主机的行在菜单目标里带 hostId;本机省略。
+    const hostField = hostId === undefined || hostId === '' ? {} : { hostId }
     return entry.type === 'directory'
-      ? { kind: 'directory', value: { sessionId: sid, path: entry.path } }
-      : { kind: 'file', value: { sessionId: sid, path: entry.path, ...(line === undefined ? {} : { line }) } }
+      ? { kind: 'directory', value: { sessionId: sid, path: entry.path, ...hostField } }
+      : { kind: 'file', value: { sessionId: sid, path: entry.path, ...hostField, ...(line === undefined ? {} : { line }) } }
   }
 
   /** 当前可见行(展开树或搜索结果)。 */
@@ -1999,13 +2148,15 @@ export function Panel(props: {
   // 常驻 live region 也要用同一份状态(W3)。
   const searchHits: WsEntry[] = []
   if (q !== '') collectAllMatches(searchHits)
-  const searchFailed = nameSearchFailed || contentSearchFailed
+  const searchFailed = nameSearchFailed || (!remoteExecution && contentSearchFailed)
   const noSearchResults = q !== ''
     && !searchFailed
     && !contentLoading
     && !searchLoading
     && searchHits.length === 0
     && contentHits.length === 0
+    // 远程执行主机不跑本地内容搜索:不能声称「文件名或内容都没有匹配」。
+    && !remoteExecution
   const rootLoading = dirs['']?.loading === true
   /** 常驻 aria-live 文本:搜索进度/结果计数/失败、目录加载都要能被读屏听到。 */
   // 文本刻意与可见提示不同:同一句话既可见又 live 会被读两遍,也会让按文本
@@ -2019,7 +2170,9 @@ export function Panel(props: {
         : q !== ''
           ? noSearchResults
             ? tr('a11y.noResults')
-            : `${tr('hit.name', { n: searchHits.length })} · ${tr('hit.content', { n: contentHits.length })}`
+            : remoteExecution
+              ? `${tr('hit.name', { n: searchHits.length })} · ${tr('hit.content.remote')}`
+              : `${tr('hit.name', { n: searchHits.length })} · ${tr('hit.content', { n: contentHits.length })}`
           : ''
   const treeBusy = searchLoading || contentLoading || rootLoading
   const errorRels = Object.keys(dirs).filter((rel) => dirs[rel].error)
@@ -2044,6 +2197,7 @@ export function Panel(props: {
             {contentSlice.map((h) => contentRowFor(h))}
           </>
         ) : null}
+        {remoteExecution ? <div className={C('dshwe-note')}>{tr('hit.content.remote')}</div> : null}
         {noSearchResults ? (
           <div className={C('dshwe-empty')}>
             <div>{tr('hit.none', { q: filter })}</div>
@@ -2066,7 +2220,7 @@ export function Panel(props: {
   }
 
   const options: Array<{ value: string; label: string }> = []
-  if (cwd) options.push({ value: cwd, label: `${tr('ws.current')} · ${basename(cwd)}` })
+  if (effectiveCwd) options.push({ value: effectiveCwd, label: `${tr('ws.current')} · ${basename(effectiveCwd)}` })
   for (const w of workspaces) options.push({ value: w.path, label: `${w.title} · ${w.path}` })
   const seen = new Set<string>()
   const uniqOptions = options.filter((o) => (seen.has(o.value) ? false : (seen.add(o.value), true)))
@@ -2237,6 +2391,10 @@ interface TabBodyProps {
   sessionId?: string
   useSessions?: (selector: (s: unknown) => unknown) => unknown
   useWorkspaces?: (selector: (s: unknown) => unknown) => unknown
+  /** 0.4 session-scope 标准 prop。 */
+  useProjection?: (key: string) => unknown
+  /** 0.4 session-scope 标准 prop。 */
+  useSession?: (selector: (s: unknown) => unknown) => unknown
   useContextMenu?: UseContextMenuLike
 }
 
@@ -2260,6 +2418,8 @@ export function TabBody(props: TabBodyProps) {
         sessionId={props.sessionId}
         useWorkspaces={props.useWorkspaces ?? NO_HOOK}
         useSessions={props.useSessions ?? NO_HOOK}
+        useProjection={props.useProjection}
+        useSession={props.useSession}
         useContextMenu={props.useContextMenu}
         onDraggingChange={setDragKind}
       />
@@ -2464,10 +2624,10 @@ function loadErrorText(raw: string, code = ''): string {
   return `${tr('load.fail')}${raw}`
 }
 
-/** 平台右键菜单目标(结构子集;`file` / `directory` 是 rc.5 内置目标类别)。 */
+/** 平台右键菜单目标(结构子集;`file` / `directory` 是内置目标类别,0.4 起带可选 `hostId`)。 */
 type MenuTargetLike =
-  | { kind: 'file'; value: { sessionId: string; path: string; line?: number } }
-  | { kind: 'directory'; value: { sessionId: string; path: string } }
+  | { kind: 'file'; value: { sessionId: string; path: string; hostId?: string; line?: number } }
+  | { kind: 'directory'; value: { sessionId: string; path: string; hostId?: string } }
 
 /** `useContextMenu()` 返回的绑定面(结构子集)。 */
 interface ContextMenuBindingsLike {
@@ -2483,7 +2643,7 @@ interface MenuContributionLike {
   id: string
   target: 'file' | 'directory'
   order: number
-  resolve(target: { sessionId: string; path: string; line?: number }, signal: AbortSignal): MenuActionLike[] | Promise<MenuActionLike[]>
+  resolve(target: { sessionId: string; path: string; hostId?: string; line?: number }, signal: AbortSignal): MenuActionLike[] | Promise<MenuActionLike[]>
 }
 interface MenuActionLike {
   id: string
@@ -2646,10 +2806,10 @@ function applyImpl(ctx: CtxLike): void {
       readCurrentSessionId = currentId
       notifySessionsReady()
       const update = (): void => {
-        const snap = sessions.list.getSnapshot()
         const id = currentId()
-        const currentSummary = id !== undefined && snap.byId ? snap.byId[id] : undefined
-        const cwd = currentSummary?.cwd ?? null
+        // 0.4:当前会话的执行目录可能是远程执行主机上的目录(`workingDirectoryHost`);
+        // 绑定尚未打开/投影缺失时退回列表行的本地 cwd。
+        const cwd = (id === undefined ? null : executionTargetFromBinding(id)?.cwd) ?? null
         const changed = cwd !== activeCwd
         setActiveCwd(cwd)
         // 只在面板未主动设置根目录时使用 sessions cwd 作为 fallback
@@ -2816,9 +2976,12 @@ function applyImpl(ctx: CtxLike): void {
       if (menus === undefined) return
       contextMenusSvc = menus
       const buildActions = (
-        target: { sessionId: string; path: string; line?: number },
+        target: { sessionId: string; path: string; hostId?: string; line?: number },
         kind: 'file' | 'directory',
       ): MenuActionLike[] => {
+        // 0.4:远程执行主机上的目标带 hostId。读取走目标主机;编辑依赖本插件 Host 的
+        // 本地写入服务,不能写远程主机,因此远程目标隐藏编辑入口。
+        const remoteHost = target.hostId !== undefined && target.hostId !== ''
         const actions: MenuActionLike[] = [{
           id: 'insert-ref',
           label: tr('menu.insertRef'),
@@ -2837,33 +3000,35 @@ function applyImpl(ctx: CtxLike): void {
             icon: { key: 'wsx.content' },
             failureLabel: tr('menu.insertContentFail'),
             run: async () => {
-              const text = await readWholeForMenu(target.sessionId, target.path, INSERT_MAX_BYTES)
+              const text = await readWholeForMenu(target.sessionId, target.path, INSERT_MAX_BYTES, target.hostId)
               const bridge = getBridge()
               if (bridge === null) throw new Error('no-composer')
               bridge.insert(text)
             },
           })
           // 0.17:编辑是平台没有的能力,由本插件自己的对话框承担
-          actions.push({
-            id: 'edit',
-            label: tr('editor.title'),
-            icon: { key: 'wsx.edit' },
-            failureLabel: tr('edit.save.fail'),
-            run: () => {
-              openEditor({
-                sessionId: target.sessionId,
-                absolutePath: target.path,
-                roots: writeRootCandidates(target.sessionId),
-              })
-            },
-          })
+          if (!remoteHost) {
+            actions.push({
+              id: 'edit',
+              label: tr('editor.title'),
+              icon: { key: 'wsx.edit' },
+              failureLabel: tr('edit.save.fail'),
+              run: () => {
+                openEditor({
+                  sessionId: target.sessionId,
+                  absolutePath: target.path,
+                  roots: writeRootCandidates(target.sessionId, target.hostId),
+                })
+              },
+            })
+          }
           if (sidebarRightSvc !== null) {
             actions.push({
               id: 'open-preview',
               label: tr('menu.openPreview'),
               icon: { key: 'wsx.preview' },
               run: () => {
-                if (!openInPlatformPreview(target.sessionId, target.path, target.line)) {
+                if (!openInPlatformPreview(target.sessionId, target.path, target.line, target.hostId)) {
                   throw new Error('preview-unavailable')
                 }
               },
@@ -2876,7 +3041,7 @@ function applyImpl(ctx: CtxLike): void {
               label: tr('row.jump'),
               icon: { key: 'wsx.line' },
               run: () => {
-                if (!openInPlatformPreview(target.sessionId, target.path, line)) {
+                if (!openInPlatformPreview(target.sessionId, target.path, line, target.hostId)) {
                   throw new Error('preview-unavailable')
                 }
               },
@@ -2936,7 +3101,9 @@ function applyImpl(ctx: CtxLike): void {
   // 写入与内容搜索是本插件自己的 Host 能力。命名空间由本插件在客户端 `$mount`
   // 自己手写的 Host-for-Client contribution(平台只在 dsh-api-remotes 里静态挂载
   // 内置命名空间,第三方不会自动被发现),挂载后以 `remote.workspaceExplorer`
-  // 服务存在;不可用的组合里两个能力都退化为「无 Remote」失败,不再有旧路由。
+  // 服务存在;0.4 的 Cordis 关联服务键为 `remote:workspaceExplorer`(属性访问仍是
+  // `ctx.remote.workspaceExplorer`);旧 `remote.<namespace>` 键仅作过渡兼容。
+  // 不可用的组合里两个能力都退化为「无 Remote」失败,不再有旧路由。
   try {
     ctx.inject(['remote'], (scope) => {
       const scoped = scope as unknown as { remote?: ExplorerRemoteLike; effect(fn: () => () => void): void }
@@ -2961,9 +3128,9 @@ function applyImpl(ctx: CtxLike): void {
         if (dispose !== null) void dispose()
       })
     })
-    // 注入对:父 `remote` 用来读命名空间,`remote.workspaceExplorer` 等命名空间服务
+    // 注入对:父 `remote` 用来读命名空间,`remote:workspaceExplorer` 等命名空间服务
     // 真正挂载(与 workspaceFiles 的写法一致,只等父服务会撞竞态)。
-    ctx.inject(['remote', 'remote.workspaceExplorer'], (scope) => {
+    ctx.inject(['remote', 'remote:workspaceExplorer'], (scope) => {
       const scoped = scope as unknown as { remote?: ExplorerRemoteLike; effect(fn: () => () => void): void }
       const face = scoped.remote?.workspaceExplorer
       if (face === undefined) return
@@ -2980,9 +3147,10 @@ function applyImpl(ctx: CtxLike): void {
   try {
     // 两个名字都要注入(与官方消费方 dsh-client-ui-sidebar-files / dsh-api-workspace-files 一致):
     // - 'remote' 让回调里可以读 `scope.remote`(只注入命名空间会抛 cannot get property "remote" without inject);
-    // - 'remote.workspaceFiles' 让回调等到该命名空间服务真正挂载 —— 每个 namespace 是独立
+    // - 'remote:workspaceFiles' 让回调等到该命名空间服务真正挂载 —— 每个 namespace 是独立
     //   Cordis 服务,由 dsh-api-remotes 在 `remote` 就绪后异步 $mount,只等父服务会撞竞态。
-    ctx.inject(['remote', 'remote.workspaceFiles'], (scope) => {
+    // 0.4 起 Cordis 关联服务键改为冒号;属性访问仍保持 `scope.remote.workspaceFiles`。
+    ctx.inject(['remote', 'remote:workspaceFiles'], (scope) => {
       const remote = (scope as unknown as { remote?: { workspaceFiles?: WorkspaceFilesFace } }).remote
       const face = remote?.workspaceFiles
       if (face === undefined) return
@@ -3056,8 +3224,9 @@ function applyImpl(ctx: CtxLike): void {
   }
 
   // ---------- 注册 @ 触发源:工作区文件搜索(@纯文本引用) ----------
-  // inputTriggers 由 @deepseek-ai/dsh-client-ui-input-trigger 在独立 fiber 上提供(非 root),
-  // 直接 ctx.inputTriggers 会抛 "cannot get property inputTriggers without inject"。
+  // 0.4 起 inputTriggers 由 @deepseek-ai/dsh-client-input-trigger 在独立 fiber 上提供(非 root),
+  // ui-input-trigger 只负责候选菜单;直接 ctx.inputTriggers 会抛 "cannot get property
+  // inputTriggers without inject"。
   // 用 ctx.inject 动态注入:inputTriggers 就绪时注册源、卸载时自动摘除,且不阻塞主插件。
   ctx.inject(['inputTriggers'], (scope) => {
     const triggers = (scope as unknown as { inputTriggers?: { registerSource(src: InputTriggerSource): () => void } }).inputTriggers
@@ -3069,17 +3238,17 @@ function applyImpl(ctx: CtxLike): void {
           order: 10,
 
           async candidates(session, req) {
+            // 0.4:从该 Session 的绑定读执行目标(远程执行主机 => 主机目录 + hostId);
+            // 列表行没有 workingDirectoryHost 投影。
+            const exec = executionTargetFromBinding(session.sessionId)
             let root = getEffectiveRoot()
-            // 面板从未打开、uiSession 尚未建立时的兜底:
-            // 直接用触发源传入的 sessionId 查该会话 cwd(0.2.0 快照已无 current)。
-            if (!root && session.sessionId) {
-              const cwd = sessionsList?.getSnapshot()?.byId?.[session.sessionId]?.cwd
-              if (cwd) {
-                setActiveCwd(cwd)
-                if (activeWorkspaceRoot === null) sessionsCwdRoot = cwd
-                root = cwd
-                console.info('[dsh-workspace-explorer] @ candidates: root from session cwd:', cwd)
-              }
+            // 面板从未打开 / 当前会话切换后的兜底:用该 Session 的执行目录;
+            // 面板主动选择的根目录仍在时保持它(下面 platformScope 会校验根 === 执行目录)。
+            if (exec !== null && (root === null || (activeWorkspaceRoot === null && normalizeRoot(root) !== normalizeRoot(exec.cwd)))) {
+              setActiveCwd(exec.cwd)
+              if (activeWorkspaceRoot === null) sessionsCwdRoot = exec.cwd
+              root = exec.cwd
+              console.info('[dsh-workspace-explorer] @ candidates: root from session execution directory:', exec.cwd)
             }
             if (!root) {
               console.debug('[dsh-workspace-explorer] @ candidates: no workspace root available')
@@ -3088,9 +3257,9 @@ function applyImpl(ctx: CtxLike): void {
             const q = req.query.trim().toLowerCase()
             if (q === '') return []
             // 平台面:直接把查询交给宿主 ripgrep,不必先爬整棵树(也是唯一通道)。
-            const scope = platformScope(root)
+            const scope = platformScope(root, session.sessionId, exec?.cwd ?? activeCwd, exec?.hostId)
             if (scope === null) return []
-            const res = await remoteSearchNames(scope.sessionId, q, {
+            const res = await remoteSearchNames(scope, root, q, {
               // 与面板搜索使用同一套可见性规则
               excludedPaths: NOISE,
               includeHidden: true,
@@ -3116,10 +3285,13 @@ function applyImpl(ctx: CtxLike): void {
             const isDir = desc.endsWith('/')
             const rel = isDir ? desc.slice(0, -1) : desc
             const root = getEffectiveRoot()
+            // 0.4:引用格式化的 cwd 取该 Session 的执行目录(远程主机为远程目录)。
+            const exec = executionTargetFromBinding(pick.session.sessionId)
+            const cwd = exec?.cwd ?? activeCwd
             // 绝对路径按根目录现拼(平台搜索结果都带工作区相对路径)
             const absPath = root !== null ? joinAbsolute(root, rel) : rel
             const text = mentionFor(
-              { root, cwd: activeCwd, refStyle: cfg.refStyle },
+              { root, cwd, refStyle: cfg.refStyle },
               { path: absPath, rel, kind: isDir ? 'directory' : 'file' },
             )
             console.debug('[dsh-workspace-explorer] @ onPick:', text)

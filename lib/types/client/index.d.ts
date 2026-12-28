@@ -4,11 +4,17 @@ interface DocumentActionsProps {
     absolutePath?: string;
     /** 该预览 tab 所属 Session(session 作用域标准 prop)。 */
     sessionId?: string;
+    /** 非本机执行主机 id(0.4 owner 提供);本机省略。 */
+    hostId?: string;
 }
 /**
  * 平台文档预览头部的两个动作(0.17 项 C):
  * - 插入内容:整文件读取后经输入桥插入 composer(平台不提供);
  * - 编辑:打开本插件自己的编辑对话框(平台没有编辑/保存路径)。
+ *
+ * 0.4 起预览可能来自远程执行主机:`absolutePath` 是该主机上的路径(owner 同时给出
+ * `hostId`)。插入内容经 `workspaceFiles.read` 从目标主机读取;编辑走本插件 Host 的
+ * 本地写入服务,不能写远程主机,因此远程预览隐藏编辑入口(只读/插入仍可用)。
  *
  * 通过 `ctx.slots.inject('sidebar.right.tab.document.actions', ...)` 注册,只有在
  * 平台声明该 list slot 时才出现;session 作用域保证拿到 `sessionId`,owner 给出
@@ -18,6 +24,10 @@ export declare function DocumentActions(props: DocumentActionsProps): React.Reac
 export declare function Panel(props: {
     useWorkspaces: (selector: (s: unknown) => unknown) => unknown;
     useSessions: (selector: (s: unknown) => unknown) => unknown;
+    /** 0.4 session-scope 标准 prop:`workingDirectoryHost` / `workingDirectory` 投影。 */
+    useProjection?: (key: string) => unknown;
+    /** 0.4 session-scope 标准 prop:当前 Session 生命周期快照。 */
+    useSession?: (selector: (s: unknown) => unknown) => unknown;
     onDraggingChange: (v: 'file' | 'dir' | 'attach' | null) => void;
     /** 平台菜单绑定(GlobalStandardProps 注入;旧组合没有则退化为无右键菜单)。 */
     useContextMenu?: UseContextMenuLike;
@@ -31,6 +41,10 @@ interface TabBodyProps {
     sessionId?: string;
     useSessions?: (selector: (s: unknown) => unknown) => unknown;
     useWorkspaces?: (selector: (s: unknown) => unknown) => unknown;
+    /** 0.4 session-scope 标准 prop。 */
+    useProjection?: (key: string) => unknown;
+    /** 0.4 session-scope 标准 prop。 */
+    useSession?: (selector: (s: unknown) => unknown) => unknown;
     useContextMenu?: UseContextMenuLike;
 }
 /**
@@ -38,12 +52,13 @@ interface TabBodyProps {
  * 与浮层共用 `Panel` 与拖拽桥;尺寸/关闭由平台侧栏负责,这里只负责内容与投放接管。
  */
 export declare function TabBody(props: TabBodyProps): import("react").JSX.Element;
-/** 平台右键菜单目标(结构子集;`file` / `directory` 是 rc.5 内置目标类别)。 */
+/** 平台右键菜单目标(结构子集;`file` / `directory` 是内置目标类别,0.4 起带可选 `hostId`)。 */
 type MenuTargetLike = {
     kind: 'file';
     value: {
         sessionId: string;
         path: string;
+        hostId?: string;
         line?: number;
     };
 } | {
@@ -51,6 +66,7 @@ type MenuTargetLike = {
     value: {
         sessionId: string;
         path: string;
+        hostId?: string;
     };
 };
 /** `useContextMenu()` 返回的绑定面(结构子集)。 */
